@@ -3012,23 +3012,119 @@ function migrateFromV1(s) {
 
 let _currentUser = null;
 let _saveTimeout = null;
+let _saveInFlight = false;
+let _savePending = false;
+let _applyingRemote = false;
+let _unsubs = [];
+let _migratedNow = 0;
 
-async function saveState() {
-  if (!_currentUser) return;
-  // Indicador visual de "guardando"
+// Esquema de datos en Firestore:
+//   users/{uid}                  → { meta: "<json>", schema: 3, updatedAt }
+//   users/{uid}/months/{monthId} → { data: "<json>", updatedAt }
+// Un doc por mes: el límite de 1 MB de Firestore pasa a aplicar por mes,
+// no al historial completo.
+const SCHEMA = 3;
+
+// Última versión confirmada en el servidor. Sirve para dos cosas:
+//  1) escribir solo lo que cambió
+//  2) distinguir nuestros propios writes de los de otro dispositivo
+// meta     = lo que creemos que hay en el servidor (para reconocer nuestro eco)
+// metaLocal = la serialización local equivalente a ese valor (para el diff)
+// Se separan porque normalizeLoadedState() puede completar campos que el otro
+// dispositivo no tenía; sin esta distinción cada uno re-escribiría el doc raíz
+// al recibir al otro, en ping-pong infinito.
+let _written = { meta: null, metaLocal: null, months: {} };
+
+// Todo el estado MENOS los meses
+function serializeMeta() {
+  const rest = {};
+  for (const k of Object.keys(state)) {
+    if (k !== 'months') rest[k] = state[k];
+  }
+  return JSON.stringify(rest);
+}
+
+// Fija la forma local actual como línea base del diff, sin escribir nada.
+// Se llama tras normalizar un estado recién cargado o llegado de otro equipo.
+function syncMetaBaseline() {
+  _written.metaLocal = serializeMeta();
+}
+
+function monthDocRef(uid, id) {
+  const { db, doc } = window._fb;
+  return doc(db, 'users', uid, 'months', id);
+}
+
+async function saveState(opts) {
+  if (!_currentUser || _applyingRemote) return;
   showSaveStatus('saving');
   clearTimeout(_saveTimeout);
-  _saveTimeout = setTimeout(async () => {
-    try {
-      const { db, doc, setDoc } = window._fb;
-      await setDoc(doc(db, 'users', _currentUser.uid), { state: JSON.stringify(state), updatedAt: new Date().toISOString() });
-      showSaveStatus('saved');
-    } catch (e) {
-      console.error('Error guardando en Firebase:', e);
-      showSaveStatus('error');
-      toast('⚠ Error guardando datos');
+  if (opts && opts.immediate) return flushSave();
+  _saveTimeout = setTimeout(flushSave, 400);
+}
+
+// Escribe SOLO los documentos que cambiaron respecto a _written.
+// Un comentario en un gasto de noviembre escribe el doc de noviembre y nada más.
+async function flushSave() {
+  if (!_currentUser) return;
+  if (_saveInFlight) { _savePending = true; return; }
+  _saveInFlight = true;
+  try {
+    const { db, doc, setDoc, deleteDoc } = window._fb;
+    const uid = _currentUser.uid;
+    const now = new Date().toISOString();
+    const ops = [];
+
+    const metaStr = serializeMeta();
+    if (metaStr !== _written.metaLocal) {
+      ops.push({ kind: 'meta', val: metaStr,
+        run: () => setDoc(doc(db, 'users', uid), { meta: metaStr, schema: SCHEMA, updatedAt: now }) });
     }
-  }, 400);
+
+    const months = state.months || {};
+    for (const id of Object.keys(months)) {
+      const str = JSON.stringify(months[id]);
+      if (str !== _written.months[id]) {
+        ops.push({ kind: 'month', id: id, val: str,
+          run: () => setDoc(monthDocRef(uid, id), { data: str, updatedAt: now }) });
+      }
+    }
+
+    for (const id of Object.keys(_written.months)) {
+      if (!months[id]) {
+        ops.push({ kind: 'del', id: id, run: () => deleteDoc(monthDocRef(uid, id)) });
+      }
+    }
+
+    if (!ops.length) { showSaveStatus('saved'); return; }
+
+    // Marcar como escrito ANTES de enviar. Firestore avisa de nuestro propio
+    // write por onSnapshot casi al instante, muchas veces antes de que el
+    // setDoc resuelva; si _written todavía tuviera el valor viejo, el eco se
+    // confundiría con un cambio de otro dispositivo y dispararía un re-render
+    // y un re-guardado en bucle.
+    const prev = { meta: _written.meta, metaLocal: _written.metaLocal, months: Object.assign({}, _written.months) };
+    ops.forEach(o => {
+      if (o.kind === 'meta') { _written.meta = o.val; _written.metaLocal = o.val; }
+      else if (o.kind === 'month') _written.months[o.id] = o.val;
+      else delete _written.months[o.id];
+    });
+
+    try {
+      await Promise.all(ops.map(o => o.run()));
+    } catch (e) {
+      _written = prev;   // revertir para que el próximo intento lo reenvíe
+      throw e;
+    }
+    showSaveStatus('saved');
+  } catch (e) {
+    console.error('Error guardando en Firebase:', e);
+    showSaveStatus('error');
+    toast('⚠ Error guardando — revisa tu conexión');
+  } finally {
+    _saveInFlight = false;
+    if (_savePending) { _savePending = false; flushSave(); }
+  }
 }
 
 function showSaveStatus(status) {
@@ -3059,14 +3155,160 @@ function showSaveStatus(status) {
   }
 }
 
+// ── CARGA ───────────────────────────────────────────────────────
 async function loadStateFromFirebase(uid) {
-  const { db, doc, getDoc } = window._fb;
-  const snap = await getDoc(doc(db, 'users', uid));
-  if (snap.exists()) {
-    const raw = snap.data().state;
-    return raw ? JSON.parse(raw) : null;
+  const { db, doc, getDoc, collection, getDocs } = window._fb;
+  const rootSnap = await getDoc(doc(db, 'users', uid));
+  if (!rootSnap.exists()) return null;   // usuario nuevo → wizard
+  const root = rootSnap.data();
+
+  // Formato antiguo: todo el estado en un único campo "state"
+  if (root.state && !root.meta) return await migrateToSchema3(uid, root.state);
+
+  if (!root.meta) return null;
+
+  const s = JSON.parse(root.meta);
+  s.months = {};
+  _written.meta = root.meta;
+  _written.months = {};
+
+  const monthsSnap = await getDocs(collection(db, 'users', uid, 'months'));
+  monthsSnap.forEach(d => {
+    const raw = d.data().data;
+    if (!raw) return;
+    try {
+      s.months[d.id] = JSON.parse(raw);
+      _written.months[d.id] = raw;
+    } catch (e) {
+      console.error('Mes ilegible, se omite:', d.id, e);
+    }
+  });
+  return s;
+}
+
+// ── MIGRACIÓN: documento único → meta + subcolección de meses ───
+// Escribe primero los meses y recién al final reemplaza el doc raíz.
+// Si se corta a medio camino, volver a entrar repite la operación sin perder nada.
+async function migrateToSchema3(uid, legacyJson) {
+  const { db, doc, setDoc } = window._fb;
+  const s = JSON.parse(legacyJson);
+  if (!s.months) s.months = {};
+  const now = new Date().toISOString();
+
+  showSaveStatus('saving');
+
+  const ids = Object.keys(s.months);
+  const writtenMonths = {};
+  for (const id of ids) {
+    const str = JSON.stringify(s.months[id]);
+    await setDoc(monthDocRef(uid, id), { data: str, updatedAt: now });
+    writtenMonths[id] = str;
   }
-  return null;
+
+  const rest = {};
+  for (const k of Object.keys(s)) if (k !== 'months') rest[k] = s[k];
+  const metaStr = JSON.stringify(rest);
+  // setDoc sin merge: deja el doc raíz solo con los campos nuevos y elimina "state"
+  await setDoc(doc(db, 'users', uid), { meta: metaStr, schema: SCHEMA, updatedAt: now, migratedAt: now });
+
+  _written.meta = metaStr;
+  _written.metaLocal = metaStr;
+  _written.months = writtenMonths;
+  _migratedNow = ids.length;
+  showSaveStatus('saved');
+  console.log('[migración] ' + ids.length + ' mes(es) movidos a users/' + uid + '/months');
+  return s;
+}
+
+// Normaliza un estado recién cargado (o llegado de otro dispositivo)
+function normalizeLoadedState() {
+  if (!state.customGroups) state.customGroups = {};
+  if (!state.categories || typeof state.categories !== 'object' || Array.isArray(state.categories))
+    state.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
+  getGroupKeys().forEach(k => { if (!state.categories[k]) state.categories[k] = [...(INITIAL_CATEGORIES[k] || [])]; });
+  if (!state.rules) state.rules = { ...INITIAL_RULES };
+  if (!state.personRules) state.personRules = {};
+  if (!state.persons || !state.persons.length) state.persons = ['YO', 'OTRO'];
+  if (!state.months) state.months = {};
+  if (!state.savings) state.savings = { plan: {}, goals: [], payments: {} };
+  if (!state.savings.payments) state.savings.payments = {};
+  if (state.version !== 2) migrateFromV1(state);
+}
+
+// ── SYNC EN VIVO ENTRE DISPOSITIVOS ─────────────────────────────
+let _remoteRenderTimer = null;
+
+function attachLiveSync(uid) {
+  detachLiveSync();
+  const { db, doc, collection, onSnapshot } = window._fb;
+
+  // Meta: categorías, reglas, personas, metas de ahorro, configuración
+  _unsubs.push(onSnapshot(doc(db, 'users', uid), snap => {
+    if (!snap.exists()) return;
+    const metaStr = snap.data().meta;
+    if (!metaStr || metaStr === _written.meta) return;   // write propio → ignorar
+    let incoming;
+    try { incoming = JSON.parse(metaStr); } catch (e) { return; }
+    _applyingRemote = true;
+    try {
+      const months = state.months;
+      state = incoming;
+      state.months = months;
+      normalizeLoadedState();
+      _written.meta = metaStr;
+      syncMetaBaseline();   // no re-escribir solo por haber normalizado
+    } finally { _applyingRemote = false; }
+    scheduleRemoteRender();
+  }, err => console.error('sync meta:', err)));
+
+  // Meses: uno por documento, llegan solo los que cambiaron
+  _unsubs.push(onSnapshot(collection(db, 'users', uid, 'months'), snap => {
+    let changed = 0;
+    _applyingRemote = true;
+    try {
+      snap.docChanges().forEach(ch => {
+        const id = ch.doc.id;
+        if (ch.type === 'removed') {
+          if (state.months[id]) { delete state.months[id]; changed++; }
+          delete _written.months[id];
+          return;
+        }
+        const raw = ch.doc.data().data;
+        if (!raw || raw === _written.months[id]) return;  // write propio → ignorar
+        try {
+          state.months[id] = JSON.parse(raw);
+          _written.months[id] = raw;
+          changed++;
+        } catch (e) { console.error('Mes ilegible:', id, e); }
+      });
+    } finally { _applyingRemote = false; }
+    if (changed) scheduleRemoteRender();
+  }, err => console.error('sync meses:', err)));
+}
+
+function detachLiveSync() {
+  _unsubs.forEach(u => { try { u(); } catch (e) {} });
+  _unsubs = [];
+  clearTimeout(_remoteRenderTimer);
+}
+
+// Re-render diferido: espera si estás escribiendo o tienes un modal abierto,
+// para no borrarte lo que estás tipeando.
+function scheduleRemoteRender(attempt) {
+  const n = attempt || 0;
+  clearTimeout(_remoteRenderTimer);
+  _remoteRenderTimer = setTimeout(() => {
+    if (n < 30 && isUserBusy()) { scheduleRemoteRender(n + 1); return; }
+    renderAll();
+    toast('↻ Actualizado desde otro dispositivo');
+  }, n === 0 ? 300 : 1500);
+}
+
+function isUserBusy() {
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+  if (document.querySelector('.modal-backdrop.visible')) return true;
+  return false;
 }
 
 function buildFreshState(wizardData) {
@@ -3175,9 +3417,10 @@ async function wizardFinish() {
     currency: document.getElementById('wCurrency').value
   };
   state = buildFreshState(wizardData);
-  await saveState();
+  await saveState({ immediate: true });
   document.getElementById('wizardScreen').classList.remove('visible');
   startApp();
+  if (_currentUser) attachLiveSync(_currentUser.uid);
 }
 
 // ── INICIALIZACIÓN ──────────────────────────────────────────────
@@ -3204,33 +3447,47 @@ function onFbReady() {
       document.getElementById('userMenuName').textContent = user.displayName || 'Usuario';
       document.getElementById('userMenuEmail').textContent = user.email || '';
 
-      // Cargar datos desde Firebase
-      let loaded = null;
-      try { loaded = await loadStateFromFirebase(user.uid); } catch(e) {}
+      // Cargar datos desde Firebase.
+      // Distinguir "no hay datos" (usuario nuevo) de "falló la carga": ante un
+      // error NO se puede ofrecer el asistente de bienvenida, porque completarlo
+      // sobrescribiría datos que sí existen en el servidor.
+      let loaded = null, loadError = null;
+      try { loaded = await loadStateFromFirebase(user.uid); }
+      catch (e) { loadError = e; console.error('Error cargando datos:', e); }
+
+      if (loadError) {
+        const l = document.getElementById('loginLoading');
+        if (l) {
+          l.style.display = 'block';
+          l.innerHTML = '⚠ No se pudieron cargar tus datos.<br>Revisa tu conexión y recarga la página.<br>' +
+            '<span style="opacity:.7; font-size:11px">Tus datos siguen guardados en el servidor.</span>';
+        }
+        document.getElementById('loginScreen').style.display = 'flex';
+        document.getElementById('mainApp').style.display = 'none';
+        return;
+      }
 
       if (loaded) {
         // Usuario existente — normalizar y arrancar
         state = loaded;
-        if (!state.customGroups) state.customGroups = {};
-        if (!state.categories || typeof state.categories !== 'object' || Array.isArray(state.categories))
-          state.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
-        getGroupKeys().forEach(k => { if (!state.categories[k]) state.categories[k] = [...(INITIAL_CATEGORIES[k] || [])]; });
-        if (!state.rules) state.rules = { ...INITIAL_RULES };
-        if (!state.personRules) state.personRules = {};
-        if (!state.persons || !state.persons.length) state.persons = ['YO', 'OTRO'];
-        if (!state.months) state.months = {};
-        if (!state.savings) state.savings = { plan: {}, goals: [], payments: {} };
-        if (!state.savings.payments) state.savings.payments = {};
-        if (state.version !== 2) migrateFromV1(state);
+        normalizeLoadedState();
+        syncMetaBaseline();   // la normalización no debe disparar una escritura
         document.getElementById('loginScreen').style.display = 'none';
         startApp();
+        attachLiveSync(user.uid);
+        if (_migratedNow) {
+          toast('✓ Datos reorganizados: ' + _migratedNow + ' mes(es) en documentos separados');
+          _migratedNow = 0;
+        }
       } else {
         // Usuario nuevo — mostrar wizard
         document.getElementById('loginScreen').style.display = 'none';
         document.getElementById('wizardScreen').classList.add('visible');
       }
     } else {
+      detachLiveSync();
       _currentUser = null;
+      _written = { meta: null, metaLocal: null, months: {} };
       document.getElementById('loginScreen').style.display = 'flex';
       document.getElementById('mainApp').style.display = 'none';
     }
@@ -6298,12 +6555,8 @@ function importData(event) {
       if (!imported.months) throw new Error('Formato inválido');
       if (!confirm('¿Reemplazar todos tus datos actuales con este respaldo?')) return;
       state = imported;
-      // Aplicar migraciones si vienen de v1
-      if (state.version !== 2) migrateFromV1(state);
-      if (!state.categories || Array.isArray(state.categories)) state.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
-      GROUP_KEYS.forEach(k => { if (!state.categories[k]) state.categories[k] = [...(INITIAL_CATEGORIES[k] || [])]; });
-      if (!state.rules) state.rules = {...INITIAL_RULES};
-      saveState();
+      normalizeLoadedState();
+      saveState({ immediate: true });
       toast('✓ Datos importados');
       renderAll();
     } catch (err) {
@@ -6351,14 +6604,27 @@ function deleteCurrentMonth() {
   renderAll();
 }
 
-function resetAll() {
+async function resetAll() {
   if (!confirm('¿BORRAR TODO? Esto incluye meses, reglas y configuración.')) return;
   if (!confirm('Última oportunidad. ¿Confirmas?')) return;
-  localStorage.removeItem(STORAGE_KEY);
-  state = loadState();
+  if (!_currentUser) return;
+  const { db, doc, deleteDoc } = window._fb;
+  const uid = _currentUser.uid;
+  detachLiveSync();
+  clearTimeout(_saveTimeout);
+  const ids = new Set([...Object.keys(state.months || {}), ...Object.keys(_written.months)]);
+  try {
+    for (const id of ids) await deleteDoc(monthDocRef(uid, id));
+    await deleteDoc(doc(db, 'users', uid));
+  } catch (e) {
+    console.error(e);
+    toast('⚠ Error borrando en el servidor');
+    return;
+  }
+  _written = { meta: null, metaLocal: null, months: {} };
   closeSettings();
-  renderAll();
   toast('Datos borrados');
+  setTimeout(() => location.reload(), 900);
 }
 
 /* ============================================================
@@ -6484,7 +6750,7 @@ setTheme('dark');
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc }
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, onSnapshot }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -6500,7 +6766,7 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-window._fb = { auth, db, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged, doc, getDoc, setDoc };
+window._fb = { auth, db, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged, doc, getDoc, setDoc, deleteDoc, collection, getDocs, onSnapshot };
 window._fbReady = true;
 
 // Procesar resultado de redirect (mobile) antes de arrancar
