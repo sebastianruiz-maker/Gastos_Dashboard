@@ -623,23 +623,31 @@ async function doGoogleLogin() {
   document.getElementById('loginLoading').style.display = 'block';
   const provider = new GoogleAuthProvider();
 
-  // Detectar mobile/iOS — Safari y Chrome iOS bloquean popups
-  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-
+  // Popup en todos lados, incluido el celular.
+  //
+  // Antes esto usaba signInWithRedirect en móvil, partiendo de que iOS bloquea
+  // los popups. Eso ya no es cierto para un popup abierto por un toque del
+  // usuario, y el redirect SÍ está roto acá: la app vive en github.io y el
+  // authDomain de Firebase es firebaseapp.com. Son sitios distintos, y los
+  // navegadores que separan el almacenamiento entre sitios (Safari 16.1+, o
+  // sea todos los navegadores de iOS, y Chrome 115+) pierden el estado de la
+  // redirección en el camino: vuelves de Google y apareces deslogueado.
+  // Es la opción 2 de la guía de Firebase para este caso.
   try {
-    if (isMobile) {
-      // Redirect: recarga la página y vuelve autenticado
-      await signInWithRedirect(auth, provider);
-    } else {
-      await signInWithPopup(auth, provider);
-    }
+    await signInWithPopup(auth, provider);
   } catch (e) {
-    document.getElementById('loginLoading').style.display = 'none';
-    // Fallback: si popup falla en desktop, intentar redirect
-    if (!isMobile && (e.code === 'auth/popup-blocked' || e.code === 'auth/popup-closed-by-user')) {
-      try { await signInWithRedirect(auth, provider); return; } catch (e2) {}
+    // Cerró la ventana a propósito: no es un error que mostrar
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') {
+      document.getElementById('loginLoading').style.display = 'none';
+      return;
     }
-    toast('Error al iniciar sesión: ' + e.message);
+    // Último recurso. Puede fallar por lo mismo de arriba, pero es mejor que nada.
+    if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+      try { await signInWithRedirect(auth, provider); return; } catch (e2) { /* sigue abajo */ }
+    }
+    document.getElementById('loginLoading').style.display = 'none';
+    console.error('Error al iniciar sesión:', e);
+    toast('Error al iniciar sesión: ' + (e.code || e.message));
   }
 }
 
