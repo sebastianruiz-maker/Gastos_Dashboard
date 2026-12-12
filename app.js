@@ -1,0 +1,4282 @@
+/* ============================================================
+   TAXONOMÍA: Grupos y subcategorías
+   ============================================================ */
+const BASE_GROUPS = {
+  CASA:       { emoji: '🏠', color: 'var(--g-casa)',       label: 'Casa' },
+  AUTO:       { emoji: '🚗', color: 'var(--g-auto)',       label: 'Auto' },
+  COMIDA:     { emoji: '🍔', color: 'var(--g-comida)',     label: 'Comida' },
+  OCIO:       { emoji: '🍻', color: 'var(--g-ocio)',       label: 'Ocio' },
+  COMPRAS:    { emoji: '🛍️', color: 'var(--g-compras)',    label: 'Compras' },
+  TRANSPORTE: { emoji: '🚇', color: 'var(--g-transporte)', label: 'Transporte' },
+  SALUD:      { emoji: '💊', color: 'var(--g-salud)',      label: 'Salud' },
+  FINANZAS:   { emoji: '💳', color: 'var(--g-finanzas)',   label: 'Finanzas' },
+  AJUSTES:    { emoji: '↩️', color: 'var(--g-ajustes)',    label: 'Ajustes' }
+};
+
+// Paleta de colores para grupos custom (rotan)
+const CUSTOM_GROUP_COLORS = ['#c17e9e', '#7ea6c1', '#9ec17e', '#c1a67e', '#a67ec1', '#7ec1b3', '#c1897e', '#8a9ec1'];
+
+// GROUPS combina los base con los custom del usuario (getter dinámico)
+const GROUPS = new Proxy({}, {
+  get(_, key) {
+    if (BASE_GROUPS[key]) return BASE_GROUPS[key];
+    const custom = (typeof state !== 'undefined' && state.customGroups) ? state.customGroups[key] : null;
+    return custom || undefined;
+  },
+  has(_, key) {
+    return !!BASE_GROUPS[key] || !!(typeof state !== 'undefined' && state.customGroups && state.customGroups[key]);
+  },
+  ownKeys() {
+    const custom = (typeof state !== 'undefined' && state.customGroups) ? Object.keys(state.customGroups) : [];
+    return [...Object.keys(BASE_GROUPS), ...custom];
+  },
+  getOwnPropertyDescriptor() {
+    return { enumerable: true, configurable: true };
+  }
+});
+
+// GROUP_KEYS ahora es una función que devuelve base + custom
+function getGroupKeys() {
+  const custom = (typeof state !== 'undefined' && state.customGroups) ? Object.keys(state.customGroups) : [];
+  return [...Object.keys(BASE_GROUPS), ...custom];
+}
+// Compat: GROUP_KEYS como getter
+Object.defineProperty(window, 'GROUP_KEYS', { get: getGroupKeys });
+
+const INITIAL_CATEGORIES = {
+  CASA: ['Supermercado', 'Servicios', 'Arreglos', 'Decoración'],
+  AUTO: ['Bencina', 'Seguro', 'TAG', 'Mantención', 'Lavado'],
+  COMIDA: ['Delivery', 'Restaurantes', 'Café / Snacks', 'Comida rápida'],
+  OCIO: ['Botillería', 'Salidas', 'Eventos', 'Cine / Streaming', 'Deportes'],
+  COMPRAS: ['Ropa', 'Tecnología', 'Regalos', 'Niños', 'Otros'],
+  TRANSPORTE: ['Uber / Taxi', 'BIP / Metro', 'Otros'],
+  SALUD: ['Médico', 'Farmacia', 'Seguro de salud', 'Óptica / Dental'],
+  FINANZAS: ['Comisión banco', 'Intereses', 'Seguros personales', 'Suscripciones', 'Contribuciones', 'Deuda internacional'],
+  AJUSTES: ['Abono TC', 'Reversa']
+};
+
+/* Mapeo desde categorías legacy del Excel del usuario al nuevo sistema */
+const LEGACY_MAP = {
+  'ABONO TC':                                'AJUSTES > Abono TC',
+  'REVERSA':                                 'AJUSTES > Reversa',
+  'AUTO - BENCINA':                          'AUTO > Bencina',
+  'AUTO - SEGURO AUTO':                      'AUTO > Seguro',
+  'AUTO - TAG':                              'AUTO > TAG',
+  'AUTO - LAVADO':                           'AUTO > Lavado',
+  'AUTO - MANTENCION':                       'AUTO > Mantención',
+  'CASA - ARREGLOS':                         'CASA > Arreglos',
+  'CASA - SUPERMERCADO':                     'CASA > Supermercado',
+  'CASA - SERVICIOS':                        'CASA > Servicios',
+  'COMPRAS - COMIDA':                        'COMIDA > Restaurantes',
+  'COMPRAS - NIÑOS':                         'COMPRAS > Niños',
+  'COMPRAS - OTROS':                         'COMPRAS > Otros',
+  'COMPRAS - REGALOS':                       'COMPRAS > Regalos',
+  'COMPRAS - ROPA':                          'COMPRAS > Ropa',
+  'DIVERSION Y OCIO - BOTILLERIA':           'OCIO > Botillería',
+  'DIVERSION Y OCIO - CANCHA':               'OCIO > Deportes',
+  'DIVERSION Y OCIO - EVENTOS':              'OCIO > Eventos',
+  'DIVERSION Y OCIO - FUTBOLITO':            'OCIO > Deportes',
+  'DIVERSION Y OCIO - MARIHUANA':            'OCIO > Salidas',
+  'DIVERSION Y OCIO - SALIDAS':              'OCIO > Salidas',
+  'OTROS - BIP':                             'TRANSPORTE > BIP / Metro',
+  'OTROS - CHATGPT':                         'FINANZAS > Suscripciones',
+  'OTROS - COMISION E INTERESES':            'FINANZAS > Comisión banco',
+  'OTROS - CONTRIBUCIONES':                  'FINANZAS > Contribuciones',
+  'OTROS - DEUDA INTERNACIONAL':             'FINANZAS > Deuda internacional',
+  'OTROS - MELIPLUS':                        'FINANZAS > Suscripciones',
+  'OTROS - NOSE':                            'COMPRAS > Otros',
+  'OTROS - SEGURO PERSONAL':                 'FINANZAS > Seguros personales',
+  'OTROS - SPOTIFY':                         'FINANZAS > Suscripciones',
+  'OTROS - UBER':                            'TRANSPORTE > Uber / Taxi',
+  'SALUD - MEDICO':                          'SALUD > Médico',
+  'SALUD - REMEDIOS E INSUMOS':              'SALUD > Farmacia',
+  'SALUD - SEGUROS':                         'SALUD > Seguro de salud'
+};
+
+/* ============================================================
+   REGLAS INICIALES — comercio → "GRUPO > Subcategoría"
+   ============================================================ */
+const INITIAL_RULES = {
+  // AUTO
+  'COPEC':                       'AUTO > Bencina',
+  'SHELL':                       'AUTO > Bencina',
+  'PETROBRAS':                   'AUTO > Bencina',
+  'ENEX':                        'AUTO > Bencina',
+  'ARAMCO':                      'AUTO > Bencina',
+  'HDI SEGUROS':                 'AUTO > Seguro',
+
+  // TRANSPORTE
+  'PAYU *UBER':                  'TRANSPORTE > Uber / Taxi',
+  'UBER TRIP':                   'TRANSPORTE > Uber / Taxi',
+  'DIDI':                        'TRANSPORTE > Uber / Taxi',
+  'CABIFY':                      'TRANSPORTE > Uber / Taxi',
+  'METRO':                       'TRANSPORTE > BIP / Metro',
+  'HIPODROMO':                   'TRANSPORTE > BIP / Metro',
+
+  // CASA
+  'SODIMAC':                     'CASA > Arreglos',
+  'EASY':                        'CASA > Arreglos',
+  'IMPERIAL':                    'CASA > Arreglos',
+  'CONSTRUMART':                 'CASA > Arreglos',
+  'FERRETERIA':                  'CASA > Arreglos',
+  'AGUAS ANDINAS':               'CASA > Servicios',
+  'ENEL':                        'CASA > Servicios',
+  'METROGAS':                    'CASA > Servicios',
+  'ENTEL':                       'CASA > Servicios',
+  'MOVISTAR':                    'CASA > Servicios',
+  'WOM':                         'CASA > Servicios',
+  'VTR':                         'CASA > Servicios',
+  'GTD':                         'CASA > Servicios',
+  'JUMBO':                       'CASA > Supermercado',
+  'LIDER':                       'CASA > Supermercado',
+  'TOTTUS':                      'CASA > Supermercado',
+  'UNIMARC':                     'CASA > Supermercado',
+  'EKONO':                       'CASA > Supermercado',
+  'SANTA ISABEL':                'CASA > Supermercado',
+  'CARNICERIA':                  'CASA > Supermercado',
+  'PANIFICADORA':                'CASA > Supermercado',
+  'PANADERIA':                   'CASA > Supermercado',
+  'SUPERMERCADO':                'CASA > Supermercado',
+
+  // COMIDA
+  'BURGER KING':                 'COMIDA > Comida rápida',
+  'MC DONALDS':                  'COMIDA > Comida rápida',
+  'KFC':                         'COMIDA > Comida rápida',
+  'STARBUCKS':                   'COMIDA > Café / Snacks',
+  'MERPAGO*DUNKIN':              'COMIDA > Café / Snacks',
+  'PEDIDOSYA':                   'COMIDA > Delivery',
+  'UBER EATS':                   'COMIDA > Delivery',
+  'RAPPI':                       'COMIDA > Delivery',
+  'SUSHI':                       'COMIDA > Restaurantes',
+  'BOMBO BURGER':                'COMIDA > Restaurantes',
+  'SUMUP * SUSHI':               'COMIDA > Restaurantes',
+  'SUMUP * DULCES':              'COMIDA > Café / Snacks',
+  'KAMESH GURKHA':               'COMIDA > Restaurantes',
+  'MELT PIZZ':                   'COMIDA > Comida rápida',
+
+  // OCIO
+  'LOS ALBOS':                   'OCIO > Botillería',
+  'BOTILLERIA':                  'OCIO > Botillería',
+  'MERCADOPAGO*LOSALBO':         'OCIO > Botillería',
+  'CONFITERIA Y BAZAR':          'OCIO > Botillería',
+  'EL REY DE':                   'OCIO > Botillería',
+  'PK *DESCORCHACO':             'OCIO > Botillería',
+  'TIJUANA':                     'OCIO > Salidas',
+  'BOCACALLE':                   'OCIO > Salidas',
+  'CAPATAZ CACHAPOAL':           'OCIO > Salidas',
+  'BAR EL BOSQUE':               'OCIO > Salidas',
+  'CINEMARK':                    'OCIO > Cine / Streaming',
+  'CINEHOYTS':                   'OCIO > Cine / Streaming',
+  'NETFLIX':                     'OCIO > Cine / Streaming',
+  'DISNEY':                      'OCIO > Cine / Streaming',
+  'HBO':                         'OCIO > Cine / Streaming',
+  'PUNTO TICKET':                'OCIO > Eventos',
+  'TICKETMASTER':                'OCIO > Eventos',
+  'PASSLINE':                    'OCIO > Eventos',
+  'TUU*EL CAMPING':              'OCIO > Deportes',
+
+  // COMPRAS
+  'FALABELLA':                   'COMPRAS > Ropa',
+  'PARIS':                       'COMPRAS > Ropa',
+  'RIPLEY':                      'COMPRAS > Ropa',
+  'H&M':                         'COMPRAS > Ropa',
+  'ZARA':                        'COMPRAS > Ropa',
+  'ADIDAS':                      'COMPRAS > Ropa',
+  'NIKE':                        'COMPRAS > Ropa',
+  'LIPPI':                       'COMPRAS > Ropa',
+  'DECATHLON':                   'COMPRAS > Ropa',
+  'HUSH PUPPIES':                'COMPRAS > Ropa',
+  'PAYU *ADIDAS':                'COMPRAS > Ropa',
+  'MP *LIPPI':                   'COMPRAS > Ropa',
+  'DP *FALABELLA':               'COMPRAS > Ropa',
+  'MP *MERCADO LIB':             'COMPRAS > Otros',
+  'MERCADOPAGO*MERCADO':         'COMPRAS > Otros',
+  'HAULMER*JOYERIA':             'COMPRAS > Regalos',
+
+  // SALUD
+  'CRUZ VERDE':                  'SALUD > Farmacia',
+  'C. VERDE':                    'SALUD > Farmacia',
+  'SALCOBRAND':                  'SALUD > Farmacia',
+  'AHUMADA':                     'SALUD > Farmacia',
+  'AHUM ':                       'SALUD > Farmacia',
+  'FARMACIA':                    'SALUD > Farmacia',
+  'INTEGRAMEDICA':               'SALUD > Médico',
+  'CLINICA':                     'SALUD > Médico',
+  'OPTICAS':                     'SALUD > Óptica / Dental',
+
+  // FINANZAS
+  'SPOTIFY':                     'FINANZAS > Suscripciones',
+  'OPENAI':                      'FINANZAS > Suscripciones',
+  'CHATGPT':                     'FINANZAS > Suscripciones',
+  'CLAUDE':                      'FINANZAS > Suscripciones',
+  'MERPAGO*MELIMAS':             'FINANZAS > Suscripciones',
+  'MERPAGO*MELI MAS':            'FINANZAS > Suscripciones',
+  'CLARO':                       'CASA > Servicios',
+  'COMISION MENSUAL':            'FINANZAS > Comisión banco',
+  'IMPUESTO DECRETO LEY':        'FINANZAS > Comisión banco',
+  'INTERESES ROTATIVOS':         'FINANZAS > Intereses',
+  'BANCHILE SEGUROS':            'FINANZAS > Seguros personales',
+  'TRASPASO DEUDA INTERNACIONAL':'FINANZAS > Deuda internacional',
+
+  // AJUSTES
+  'PAGO PESOS TEF':              'AJUSTES > Abono TC',
+  'PAGO PESOS':                  'AJUSTES > Abono TC',
+  'FLOW *B2B WEB SPA':           'AJUSTES > Reversa'
+};
+
+/* ============================================================
+   ESTADO Y PERSISTENCIA
+   ============================================================ */
+const STORAGE_KEY = 'gastos_dashboard_v2';
+const THEME_KEY = 'gastos_dashboard_theme';
+
+const DEFAULT_STATE = {
+  months: {},
+  rules: {},
+  personRules: {},
+  categories: {}, // { CASA: ['Supermercado', ...], ... }
+  persons: ['SEBA', 'MAMA', 'PAPA', 'OTRO'],
+  savings: {
+    plan: {
+      startDate: null,    // ISO yyyy-mm-dd
+      endDate: null,
+      usdRate: null
+    },
+    goals: []  // array of { id, name, owner, instrument, current, monthly, target, active, createdAt }
+  },
+  version: 2
+};
+
+// Metas iniciales basadas en el Excel Plan Ahorro Vivienda del usuario
+const INITIAL_SAVINGS_GOALS = [
+  { name: 'VIVIENDA',       owner: 'SEBA', instrument: 'RACIONAL',    current: 4781874, monthly: 600000, target: 11381874, active: true },
+  { name: 'VACACIONES MOR', owner: 'SEBA', instrument: 'MERCADOPAGO', current: 130218,  monthly: 65000,  target: 845218,   active: true },
+  { name: 'VACACIONES FAM', owner: 'OTRO', instrument: 'MERCADOPAGO', current: 120000,  monthly: 120000, target: 1440000,  active: true },
+  { name: 'AUTO',           owner: 'SEBA', instrument: 'MERCADOPAGO', current: 531380,  monthly: 25000,  target: 806380,   active: true },
+  { name: 'CABROS',         owner: 'SEBA', instrument: 'MERCADOPAGO', current: 200000,  monthly: 40000,  target: 640000,   active: true },
+  { name: 'ACCIONES',       owner: 'SEBA', instrument: 'ACCIONES',    current: 2284071, monthly: 0,      target: 2284071,  active: true },
+  { name: 'FRACCIONES',     owner: 'SEBA', instrument: 'FRACCIONAL',  current: 700000,  monthly: 0,      target: 700000,   active: true },
+  { name: 'LIQUIDO',        owner: 'SEBA', instrument: 'LIQUIDO',     current: 957074,  monthly: 0,      target: 957074,   active: true }
+];
+
+const INSTRUMENT_LABELS = {
+  LIQUIDO: 'Líquido',
+  MERCADOPAGO: 'Mercado Pago',
+  RACIONAL: 'Racional / DAP',
+  ACCIONES: 'Acciones',
+  FRACCIONAL: 'Fracciones',
+  INMUEBLE: 'Inmueble',
+  OTROS: 'Otros'
+};
+
+// ── FIREBASE STATE MANAGEMENT ──────────────────────────────────
+function migrateFromV1(s) {
+  Object.values(s.months || {}).forEach(m => {
+    (m.movements || []).forEach(mv => {
+      if (mv.category && !mv.category.includes(' > ')) {
+        const mapped = LEGACY_MAP[mv.category];
+        if (mapped) mv.category = mapped;
+        else mv.category = null;
+      }
+    });
+  });
+  s.version = 2;
+}
+
+// ═══ SYNC:BEGIN ═══ (tests/sync.test.mjs extrae esta seccion; no quitar el marcador)
+let _currentUser = null;
+let _saveTimeout = null;
+let _saveInFlight = false;
+let _savePending = false;
+let _applyingRemote = false;
+let _unsubs = [];
+let _migratedNow = 0;
+
+// ── AMBIENTE ────────────────────────────────────────────────────
+// Con ?env=preview la app escribe en una raiz distinta de Firestore, para
+// poder probar con datos reales sin tocar los del dashboard de verdad.
+const IS_PREVIEW = /[?&]env=preview\b/.test(location.search);
+const ROOT = IS_PREVIEW ? 'preview_users' : 'users';
+
+function markPreviewEnv() {
+  if (!IS_PREVIEW) return;
+  document.title = '[PRUEBA] ' + document.title;
+  const b = document.createElement('div');
+  b.id = 'previewBanner';
+  b.textContent = 'AMBIENTE DE PRUEBA · datos separados de tu dashboard real';
+  b.style.cssText = 'position:fixed; top:0; left:0; right:0; z-index:9999;' +
+    'background:#b4541f; color:#fff; font-family:var(--mono,monospace); font-size:11px;' +
+    'letter-spacing:.05em; text-align:center; padding:5px 8px; pointer-events:none;';
+  document.body.appendChild(b);
+  document.body.style.paddingTop = '26px';
+}
+
+// Esquema de datos en Firestore:
+//   users/{uid}                  → { meta: "<json>", schema: 3, updatedAt }
+//   users/{uid}/months/{monthId} → { data: "<json>", updatedAt }
+// Un doc por mes: el límite de 1 MB de Firestore pasa a aplicar por mes,
+// no al historial completo.
+const SCHEMA = 3;
+
+// Última versión confirmada en el servidor. Sirve para dos cosas:
+//  1) escribir solo lo que cambió
+//  2) distinguir nuestros propios writes de los de otro dispositivo
+// meta     = lo que creemos que hay en el servidor (para reconocer nuestro eco)
+// metaLocal = la serialización local equivalente a ese valor (para el diff)
+// Se separan porque normalizeLoadedState() puede completar campos que el otro
+// dispositivo no tenía; sin esta distinción cada uno re-escribiría el doc raíz
+// al recibir al otro, en ping-pong infinito.
+let _written = { meta: null, metaLocal: null, months: {} };
+
+// Todo el estado MENOS los meses
+function serializeMeta() {
+  const rest = {};
+  for (const k of Object.keys(state)) {
+    if (k !== 'months') rest[k] = state[k];
+  }
+  return JSON.stringify(rest);
+}
+
+// Fija la forma local actual como línea base del diff, sin escribir nada.
+// Se llama tras normalizar un estado recién cargado o llegado de otro equipo.
+function syncMetaBaseline() {
+  _written.metaLocal = serializeMeta();
+}
+
+function monthDocRef(uid, id) {
+  const { db, doc } = window._fb;
+  return doc(db, ROOT, uid, 'months', id);
+}
+
+async function saveState(opts) {
+  if (!_currentUser || _applyingRemote) return;
+  showSaveStatus('saving');
+  clearTimeout(_saveTimeout);
+  if (opts && opts.immediate) return flushSave();
+  _saveTimeout = setTimeout(flushSave, 400);
+}
+
+// Escribe SOLO los documentos que cambiaron respecto a _written.
+// Un comentario en un gasto de noviembre escribe el doc de noviembre y nada más.
+async function flushSave() {
+  if (!_currentUser) return;
+  if (_saveInFlight) { _savePending = true; return; }
+  _saveInFlight = true;
+  try {
+    const { db, doc, setDoc, deleteDoc } = window._fb;
+    const uid = _currentUser.uid;
+    const now = new Date().toISOString();
+    const ops = [];
+
+    const metaStr = serializeMeta();
+    if (metaStr !== _written.metaLocal) {
+      ops.push({ kind: 'meta', val: metaStr,
+        run: () => setDoc(doc(db, ROOT, uid), { meta: metaStr, schema: SCHEMA, updatedAt: now }) });
+    }
+
+    const months = state.months || {};
+    for (const id of Object.keys(months)) {
+      const str = JSON.stringify(months[id]);
+      if (str !== _written.months[id]) {
+        ops.push({ kind: 'month', id: id, val: str,
+          run: () => setDoc(monthDocRef(uid, id), { data: str, updatedAt: now }) });
+      }
+    }
+
+    for (const id of Object.keys(_written.months)) {
+      if (!months[id]) {
+        ops.push({ kind: 'del', id: id, run: () => deleteDoc(monthDocRef(uid, id)) });
+      }
+    }
+
+    if (!ops.length) { showSaveStatus('saved'); return; }
+
+    // Marcar como escrito ANTES de enviar. Firestore avisa de nuestro propio
+    // write por onSnapshot casi al instante, muchas veces antes de que el
+    // setDoc resuelva; si _written todavía tuviera el valor viejo, el eco se
+    // confundiría con un cambio de otro dispositivo y dispararía un re-render
+    // y un re-guardado en bucle.
+    const prev = { meta: _written.meta, metaLocal: _written.metaLocal, months: Object.assign({}, _written.months) };
+    ops.forEach(o => {
+      if (o.kind === 'meta') { _written.meta = o.val; _written.metaLocal = o.val; }
+      else if (o.kind === 'month') _written.months[o.id] = o.val;
+      else delete _written.months[o.id];
+    });
+
+    try {
+      await Promise.all(ops.map(o => o.run()));
+    } catch (e) {
+      _written = prev;   // revertir para que el próximo intento lo reenvíe
+      throw e;
+    }
+    showSaveStatus('saved');
+  } catch (e) {
+    console.error('Error guardando en Firebase:', e);
+    showSaveStatus('error');
+    toast('⚠ Error guardando — revisa tu conexión');
+  } finally {
+    _saveInFlight = false;
+    if (_savePending) { _savePending = false; flushSave(); }
+  }
+}
+
+function showSaveStatus(status) {
+  let el = document.getElementById('saveStatus');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'saveStatus';
+    el.style.cssText = 'position:fixed; bottom:16px; left:16px; z-index:500; font-family:var(--mono); font-size:11px; padding:6px 12px; border-radius:8px; transition:opacity 0.3s; pointer-events:none;';
+    document.body.appendChild(el);
+  }
+  if (status === 'saving') {
+    el.textContent = '⏳ Guardando…';
+    el.style.background = 'var(--bg-3)';
+    el.style.color = 'var(--text-3)';
+    el.style.opacity = '1';
+  } else if (status === 'saved') {
+    el.textContent = '✓ Guardado';
+    el.style.background = 'rgba(110,199,154,0.15)';
+    el.style.color = 'var(--green)';
+    el.style.opacity = '1';
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(() => { el.style.opacity = '0'; }, 1500);
+  } else if (status === 'error') {
+    el.textContent = '⚠ Error al guardar';
+    el.style.background = 'rgba(232,119,102,0.15)';
+    el.style.color = 'var(--red)';
+    el.style.opacity = '1';
+  }
+}
+
+// ── CARGA ───────────────────────────────────────────────────────
+async function loadStateFromFirebase(uid) {
+  const { db, doc, getDoc, collection, getDocs } = window._fb;
+  const rootSnap = await getDoc(doc(db, ROOT, uid));
+  if (!rootSnap.exists()) return null;   // usuario nuevo → wizard
+  const root = rootSnap.data();
+
+  // Formato antiguo: todo el estado en un único campo "state"
+  if (root.state && !root.meta) return await migrateToSchema3(uid, root.state);
+
+  if (!root.meta) return null;
+
+  const s = JSON.parse(root.meta);
+  s.months = {};
+  _written.meta = root.meta;
+  _written.months = {};
+
+  const monthsSnap = await getDocs(collection(db, ROOT, uid, 'months'));
+  monthsSnap.forEach(d => {
+    const raw = d.data().data;
+    if (!raw) return;
+    try {
+      s.months[d.id] = JSON.parse(raw);
+      _written.months[d.id] = raw;
+    } catch (e) {
+      console.error('Mes ilegible, se omite:', d.id, e);
+    }
+  });
+  return s;
+}
+
+// ── MIGRACIÓN: documento único → meta + subcolección de meses ───
+// Escribe primero los meses y recién al final reemplaza el doc raíz.
+// Si se corta a medio camino, volver a entrar repite la operación sin perder nada.
+async function migrateToSchema3(uid, legacyJson) {
+  const { db, doc, setDoc } = window._fb;
+  const s = JSON.parse(legacyJson);
+  if (!s.months) s.months = {};
+  const now = new Date().toISOString();
+
+  showSaveStatus('saving');
+
+  const ids = Object.keys(s.months);
+  const writtenMonths = {};
+  for (const id of ids) {
+    const str = JSON.stringify(s.months[id]);
+    await setDoc(monthDocRef(uid, id), { data: str, updatedAt: now });
+    writtenMonths[id] = str;
+  }
+
+  const rest = {};
+  for (const k of Object.keys(s)) if (k !== 'months') rest[k] = s[k];
+  const metaStr = JSON.stringify(rest);
+  // setDoc sin merge: deja el doc raíz solo con los campos nuevos y elimina "state"
+  await setDoc(doc(db, ROOT, uid), { meta: metaStr, schema: SCHEMA, updatedAt: now, migratedAt: now });
+
+  _written.meta = metaStr;
+  _written.metaLocal = metaStr;
+  _written.months = writtenMonths;
+  _migratedNow = ids.length;
+  showSaveStatus('saved');
+  console.log('[migración] ' + ids.length + ' mes(es) movidos a ' + ROOT + '/' + uid + '/months');
+  return s;
+}
+
+// Normaliza un estado recién cargado (o llegado de otro dispositivo)
+function normalizeLoadedState() {
+  if (!state.customGroups) state.customGroups = {};
+  if (!state.categories || typeof state.categories !== 'object' || Array.isArray(state.categories))
+    state.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
+  getGroupKeys().forEach(k => { if (!state.categories[k]) state.categories[k] = [...(INITIAL_CATEGORIES[k] || [])]; });
+  if (!state.rules) state.rules = { ...INITIAL_RULES };
+  if (!state.personRules) state.personRules = {};
+  if (!state.persons || !state.persons.length) state.persons = ['YO', 'OTRO'];
+  if (!state.months) state.months = {};
+  if (!state.savings) state.savings = { plan: {}, goals: [], payments: {} };
+  if (!state.savings.payments) state.savings.payments = {};
+  if (state.version !== 2) migrateFromV1(state);
+}
+
+// ── SYNC EN VIVO ENTRE DISPOSITIVOS ─────────────────────────────
+let _remoteRenderTimer = null;
+
+function attachLiveSync(uid) {
+  detachLiveSync();
+  const { db, doc, collection, onSnapshot } = window._fb;
+
+  // Meta: categorías, reglas, personas, metas de ahorro, configuración
+  _unsubs.push(onSnapshot(doc(db, ROOT, uid), snap => {
+    if (!snap.exists()) return;
+    const metaStr = snap.data().meta;
+    if (!metaStr || metaStr === _written.meta) return;   // write propio → ignorar
+    let incoming;
+    try { incoming = JSON.parse(metaStr); } catch (e) { return; }
+    _applyingRemote = true;
+    try {
+      const months = state.months;
+      state = incoming;
+      state.months = months;
+      normalizeLoadedState();
+      _written.meta = metaStr;
+      syncMetaBaseline();   // no re-escribir solo por haber normalizado
+    } finally { _applyingRemote = false; }
+    scheduleRemoteRender();
+  }, err => console.error('sync meta:', err)));
+
+  // Meses: uno por documento, llegan solo los que cambiaron
+  _unsubs.push(onSnapshot(collection(db, ROOT, uid, 'months'), snap => {
+    let changed = 0;
+    _applyingRemote = true;
+    try {
+      snap.docChanges().forEach(ch => {
+        const id = ch.doc.id;
+        if (ch.type === 'removed') {
+          if (state.months[id]) { delete state.months[id]; changed++; }
+          delete _written.months[id];
+          return;
+        }
+        const raw = ch.doc.data().data;
+        if (!raw || raw === _written.months[id]) return;  // write propio → ignorar
+        try {
+          state.months[id] = JSON.parse(raw);
+          _written.months[id] = raw;
+          changed++;
+        } catch (e) { console.error('Mes ilegible:', id, e); }
+      });
+    } finally { _applyingRemote = false; }
+    if (changed) scheduleRemoteRender();
+  }, err => console.error('sync meses:', err)));
+}
+
+function detachLiveSync() {
+  _unsubs.forEach(u => { try { u(); } catch (e) {} });
+  _unsubs = [];
+  clearTimeout(_remoteRenderTimer);
+}
+
+// Re-render diferido: espera si estás escribiendo o tienes un modal abierto,
+// para no borrarte lo que estás tipeando.
+function scheduleRemoteRender(attempt) {
+  const n = attempt || 0;
+  clearTimeout(_remoteRenderTimer);
+  _remoteRenderTimer = setTimeout(() => {
+    if (n < 30 && isUserBusy()) { scheduleRemoteRender(n + 1); return; }
+    renderAll();
+    toast('↻ Actualizado desde otro dispositivo');
+  }, n === 0 ? 300 : 1500);
+}
+
+function isUserBusy() {
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+  if (document.querySelector('.modal-backdrop.visible')) return true;
+  return false;
+}
+// ═══ SYNC:END ═══
+
+function buildFreshState(wizardData) {
+  const s = JSON.parse(JSON.stringify(DEFAULT_STATE));
+  s.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
+  s.rules = { ...INITIAL_RULES };
+  s.customGroups = {};
+  s.persons = wizardData.persons || ['YO', 'OTRO'];
+  s.dashName = wizardData.dashName || 'Mi Dashboard';
+  s.currency = wizardData.currency || 'CLP';
+  s.savings = { plan: { usdRate: null, year: new Date().getFullYear() }, goals: [], payments: {} };
+  return s;
+}
+
+// ── AUTENTICACIÓN ───────────────────────────────────────────────
+async function doGoogleLogin() {
+  const { auth, GoogleAuthProvider, signInWithPopup, signInWithRedirect } = window._fb;
+  document.getElementById('loginLoading').style.display = 'block';
+  const provider = new GoogleAuthProvider();
+
+  // Detectar mobile/iOS — Safari y Chrome iOS bloquean popups
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+  try {
+    if (isMobile) {
+      // Redirect: recarga la página y vuelve autenticado
+      await signInWithRedirect(auth, provider);
+    } else {
+      await signInWithPopup(auth, provider);
+    }
+  } catch (e) {
+    document.getElementById('loginLoading').style.display = 'none';
+    // Fallback: si popup falla en desktop, intentar redirect
+    if (!isMobile && (e.code === 'auth/popup-blocked' || e.code === 'auth/popup-closed-by-user')) {
+      try { await signInWithRedirect(auth, provider); return; } catch (e2) {}
+    }
+    toast('Error al iniciar sesión: ' + e.message);
+  }
+}
+
+async function doSignOut() {
+  const { auth, signOut } = window._fb;
+  await signOut(auth);
+  toggleUserMenu();
+  document.getElementById('mainApp').style.display = 'none';
+  document.getElementById('loginScreen').style.display = 'flex';
+}
+
+function toggleUserMenu() {
+  document.getElementById('userMenu').classList.toggle('open');
+}
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('userMenu');
+  if (menu && !menu.contains(e.target) && !document.getElementById('userAvatar')?.contains(e.target)) {
+    menu.classList.remove('open');
+  }
+});
+
+// ── WIZARD ──────────────────────────────────────────────────────
+const _wizardPersons = [];
+
+function wizardNext(step) {
+  if (step === 1) {
+    const name = document.getElementById('wDashName').value.trim();
+    if (!name) { toast('Escribe un nombre para continuar'); return; }
+    renderWizardPersons();
+  }
+  if (step === 2) {
+    if (_wizardPersons.length === 0) { toast('Agrega al menos una persona'); return; }
+  }
+  document.getElementById(`wStep${step}`).classList.remove('active');
+  document.getElementById(`wStep${step + 1}`).classList.add('active');
+}
+
+function wizardBack(step) {
+  document.getElementById(`wStep${step}`).classList.remove('active');
+  document.getElementById(`wStep${step - 1}`).classList.add('active');
+}
+
+function addWizardPerson() {
+  const input = document.getElementById('wPersonInput');
+  const name = input.value.trim().toUpperCase();
+  if (!name) return;
+  if (_wizardPersons.includes(name)) { toast('Ya existe'); return; }
+  _wizardPersons.push(name);
+  input.value = '';
+  renderWizardPersons();
+}
+
+function removeWizardPerson(name) {
+  const i = _wizardPersons.indexOf(name);
+  if (i >= 0) _wizardPersons.splice(i, 1);
+  renderWizardPersons();
+}
+
+function renderWizardPersons() {
+  document.getElementById('wPersonsList').innerHTML = _wizardPersons.map(p =>
+    `<div class="pchip">${p}<button onclick="removeWizardPerson('${p}')">×</button></div>`
+  ).join('');
+}
+
+async function wizardFinish() {
+  const wizardData = {
+    dashName: document.getElementById('wDashName').value.trim(),
+    persons: [..._wizardPersons],
+    currency: document.getElementById('wCurrency').value
+  };
+  state = buildFreshState(wizardData);
+  await saveState({ immediate: true });
+  document.getElementById('wizardScreen').classList.remove('visible');
+  startApp();
+  if (_currentUser) attachLiveSync(_currentUser.uid);
+}
+
+// ── INICIALIZACIÓN ──────────────────────────────────────────────
+function startApp() {
+  markPreviewEnv();
+  const name = state.dashName || 'Gastos·Personal';
+  document.getElementById('headerTitle').innerHTML = name.replace('·', '<em>·</em>');
+  document.title = name;
+  document.getElementById('mainApp').style.display = 'block';
+  document.getElementById('loginScreen').style.display = 'none';
+  const savedTheme = state.theme || 'dark';
+  setTheme(savedTheme);
+  renderAll();
+}
+
+// Esperar a que Firebase esté listo
+function onFbReady() {
+  const { auth, onAuthStateChanged } = window._fb;
+  onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      _currentUser = user;
+      // Mostrar avatar
+      const avatar = document.getElementById('userAvatar');
+      if (avatar && user.photoURL) { avatar.src = user.photoURL; avatar.style.display = 'block'; }
+      document.getElementById('userMenuName').textContent = user.displayName || 'Usuario';
+      document.getElementById('userMenuEmail').textContent = user.email || '';
+
+      // Cargar datos desde Firebase.
+      // Distinguir "no hay datos" (usuario nuevo) de "falló la carga": ante un
+      // error NO se puede ofrecer el asistente de bienvenida, porque completarlo
+      // sobrescribiría datos que sí existen en el servidor.
+      let loaded = null, loadError = null;
+      try { loaded = await loadStateFromFirebase(user.uid); }
+      catch (e) { loadError = e; console.error('Error cargando datos:', e); }
+
+      if (loadError) {
+        const l = document.getElementById('loginLoading');
+        if (l) {
+          l.style.display = 'block';
+          l.innerHTML = '⚠ No se pudieron cargar tus datos.<br>Revisa tu conexión y recarga la página.<br>' +
+            '<span style="opacity:.7; font-size:11px">Tus datos siguen guardados en el servidor.</span>';
+        }
+        document.getElementById('loginScreen').style.display = 'flex';
+        document.getElementById('mainApp').style.display = 'none';
+        return;
+      }
+
+      if (loaded) {
+        // Usuario existente — normalizar y arrancar
+        state = loaded;
+        normalizeLoadedState();
+        syncMetaBaseline();   // la normalización no debe disparar una escritura
+        document.getElementById('loginScreen').style.display = 'none';
+        startApp();
+        attachLiveSync(user.uid);
+        if (_migratedNow) {
+          toast('✓ Datos reorganizados: ' + _migratedNow + ' mes(es) en documentos separados');
+          _migratedNow = 0;
+        }
+      } else {
+        // Usuario nuevo — mostrar wizard
+        document.getElementById('loginScreen').style.display = 'none';
+        document.getElementById('wizardScreen').classList.add('visible');
+      }
+    } else {
+      detachLiveSync();
+      _currentUser = null;
+      _written = { meta: null, metaLocal: null, months: {} };
+      document.getElementById('loginScreen').style.display = 'flex';
+      document.getElementById('mainApp').style.display = 'none';
+    }
+  });
+}
+
+// Exponer globalmente para que el módulo Firebase lo llame directamente
+window.onFbReady = onFbReady;
+
+// Estado inicial vacío mientras se carga Firebase
+let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+state.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
+state.rules = { ...INITIAL_RULES };
+
+/* ============================================================
+   CATEGORÍA: parseCategory("CASA > Supermercado") → {group, sub}
+   ============================================================ */
+function parseCategory(catStr) {
+  if (!catStr) return null;
+  const m = catStr.match(/^(\w+)\s*>\s*(.+)$/);
+  if (!m) return null;
+  return { group: m[1].toUpperCase(), sub: m[2].trim() };
+}
+function joinCategory(group, sub) {
+  return `${group} > ${sub}`;
+}
+
+/* ============================================================
+   PARSEO DE EXCEL
+   ============================================================ */
+const MONTH_NAMES = ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'];
+
+function parseDate(s) {
+  if (!s) return null;
+  if (s instanceof Date) return s;
+  const str = String(s).trim();
+  const m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return new Date(parseInt(m[3]), parseInt(m[2])-1, parseInt(m[1]));
+  return null;
+}
+
+function parseAmount(v) {
+  if (v == null || v === '') return 0;
+  if (typeof v === 'number') return v;
+  const s = String(v).replace(/[^\d\-.,]/g, '').replace(/\./g, '').replace(/,/g, '.');
+  const n = parseFloat(s);
+  return isNaN(n) ? 0 : n;
+}
+
+/**
+ * Limpia la descripción y extrae el comentario entre paréntesis al final.
+ * "DP *FALABELLA.C TASA INT. 0,00% (ZAPATILLAS NAVIDAD)" →
+ *   { clean: "DP *FALABELLA.C", note: "ZAPATILLAS NAVIDAD" }
+ */
+function extractDescParts(raw) {
+  let s = String(raw || '').trim();
+  let note = '';
+  // Extraer paréntesis al final (puede haber espacios/coma antes)
+  const parenMatch = s.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  if (parenMatch) {
+    s = parenMatch[1].trim();
+    note = parenMatch[2].trim();
+  }
+  // Limpiar "TASA INT. 0,00%" y similares
+  s = s.replace(/\s*TASA\s+INT\.?\s*\d+[,.]?\d*%?/i, '').trim();
+  // Limpiar location terms al final si está muy largo (mantener si es corto)
+  // Lo hacemos suave: solo si la palabra es claramente una ciudad
+  return { clean: s, note: note };
+}
+
+function parseExcelFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = new Uint8Array(e.target.result);
+        const wb = XLSX.read(data, { type: 'array', cellDates: true });
+        const sheetName = wb.SheetNames[0];
+        const ws = wb.Sheets[sheetName];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
+        // Auto-detectar banco por estructura
+        const bank = detectBank(rows);
+        if (bank === 'falabella') {
+          resolve(parseFalabellaRows(rows, file.name));
+        } else {
+          resolve(parseRows(rows, file.name));
+        }
+      } catch (err) {
+        reject(err);
+      }
+    };
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function detectBank(rows) {
+  for (let i = 0; i < Math.min(rows.length, 10); i++) {
+    const rowText = (rows[i] || []).map(x => x == null ? '' : String(x)).join('|').toUpperCase();
+    if (rowText.includes('TITULAR/ADICIONAL') || rowText.includes('TITULAR') && rowText.includes('VALOR CUOTA')) return 'falabella';
+    if (rowText.includes('CUOTAS PENDIENTES') && rowText.includes('VALOR CUOTA')) return 'falabella';
+  }
+  return 'bancochile';
+}
+
+function parseFalabellaRows(rows, fileName) {
+  // Encontrar fila de header
+  let headerIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const rowText = (rows[i] || []).map(x => x == null ? '' : String(x)).join('|').toUpperCase();
+    if (rowText.includes('FECHA') && rowText.includes('DESCRIPCION') && rowText.includes('MONTO')) {
+      headerIdx = i;
+      break;
+    }
+  }
+  if (headerIdx === -1) throw new Error('No se encontró la tabla de movimientos Falabella.');
+
+  // Mapear columnas dinámicamente por header
+  const header = (rows[headerIdx] || []).map(x => x == null ? '' : String(x).toUpperCase().trim());
+  const COL = {
+    fecha: header.findIndex(h => h.includes('FECHA')),
+    desc: header.findIndex(h => h.includes('DESCRIPCION') || h.includes('DESCRIPCIÓN')),
+    titular: header.findIndex(h => h.includes('TITULAR')),
+    monto: header.findIndex(h => h === 'MONTO'),
+    cuotasPend: header.findIndex(h => h.includes('CUOTAS PENDIENTES')),
+    valorCuota: header.findIndex(h => h.includes('VALOR CUOTA')),
+  };
+
+  const movements = [];
+  let billAmount = 0;
+
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+
+    const desc = row[COL.desc];
+    const montoRaw = row[COL.monto];
+    const valorCuotaRaw = row[COL.valorCuota];
+    if (!desc || montoRaw == null) continue;
+
+    const descStr = String(desc).trim();
+    const monto = parseAmount(montoRaw);
+    const valorCuota = parseAmount(valorCuotaRaw);
+    const cuotasPend = COL.cuotasPend >= 0 ? parseAmount(row[COL.cuotasPend]) : 0;
+
+    // PAGO TARJETA CMR = abono TC (monto negativo en valorCuota)
+    const isPago = descStr.toUpperCase().includes('PAGO TARJETA CMR');
+    // Para cuotas: usar valorCuota como monto cobrado este mes
+    // Para contado (cuotasPend=0, monto=valorCuota): usar monto
+    // Para pagos: valorCuota es negativo → abono
+    let amountToUse = isPago ? Math.abs(valorCuota) * -1 : (valorCuota !== 0 ? Math.abs(valorCuota) : monto);
+
+    // Saltar filas sin monto útil
+    if (!amountToUse) continue;
+
+    // Titular/Adicional → mapear a persona
+    const titularRaw = COL.titular >= 0 ? String(row[COL.titular] || '').trim() : 'Titular';
+    const isAdicional = titularRaw.toUpperCase().includes('ADICIONAL');
+    // Persona: titular → primera persona del state, adicional → segunda
+    const personDefault = isAdicional
+      ? (state.persons[1] || state.persons[0])
+      : (state.persons[0]);
+
+    // Fecha
+    const date = parseDate(row[COL.fecha]);
+
+    // Cuotas: construir string tipo "1/3" si hay cuotas pendientes
+    let cuotasStr = '';
+    if (cuotasPend > 0 && monto > 0 && valorCuota > 0) {
+      const totalCuotas = Math.round(monto / valorCuota);
+      const cuotaActual = totalCuotas - cuotasPend;
+      cuotasStr = `${cuotaActual}/${totalCuotas}`;
+    }
+
+    // Categoría automática: PAGO TARJETA → abono TC
+    let category = null;
+    if (isPago) category = 'AJUSTES > Abono TC';
+
+    // Para el billAmount usar suma de montos cobrados (excluyendo pagos)
+    if (!isPago) billAmount += amountToUse;
+
+    const parts = extractDescParts(descStr);
+    movements.push({
+      id: 'mov_' + Math.random().toString(36).slice(2, 10),
+      bankCategory: titularRaw,
+      date: date ? date.toISOString().slice(0, 10) : null,
+      descriptionRaw: descStr,
+      description: parts.clean,
+      userNote: parts.note,
+      cuotas: cuotasStr,
+      amount: amountToUse,
+      category: category,
+      person: personDefault,
+      personSplit: null,
+      comment: '',
+      titular: titularRaw
+    });
+  }
+
+  // Determinar mes desde nombre de archivo o primera fecha
+  const firstDate = movements.find(m => m.date)?.date;
+  let monthId, monthLabel, year = null, monthNum = null;
+  const fn = fileName.toUpperCase();
+  const re = /(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|OCT|NOV|DIC|ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\D*(\d{2,4})/i;
+  const mMatch = fn.match(re);
+  if (mMatch) {
+    const mm = mMatch[1].slice(0, 3).toUpperCase();
+    const yy = mMatch[2].length === 4 ? mMatch[2].slice(2) : mMatch[2];
+    monthId = mm + yy;
+    monthLabel = mm + ' 20' + yy;
+    year = parseInt('20' + yy);
+    monthNum = MONTH_NAMES.indexOf(mm);
+  } else if (firstDate) {
+    const d = new Date(firstDate);
+    monthNum = d.getMonth();
+    year = d.getFullYear();
+    monthId = MONTH_NAMES[monthNum] + String(year).slice(2);
+    monthLabel = MONTH_NAMES[monthNum] + ' ' + year;
+  } else {
+    monthId = 'FAL_' + Date.now();
+    monthLabel = 'Falabella sin fecha';
+  }
+
+  return {
+    id: monthId,
+    label: monthLabel + ' · Falabella',
+    year,
+    monthNum,
+    billDate: firstDate || null,
+    billAmount: Math.round(billAmount),
+    payMin: 0,
+    payDate: null,
+    fileName,
+    bank: 'falabella',
+    importedAt: new Date().toISOString(),
+    movements
+  };
+}
+
+function parseRows(rows, fileName) {
+  let headerIdx = -1, dataStartIdx = -1;
+  let billDate = null, billAmount = 0, payMin = 0, payDate = null;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] || [];
+    const rowText = row.map(x => x == null ? '' : String(x)).join('|').toUpperCase();
+    if (rowText.includes('MONTO FACTURADO') && rowText.includes('PAGO M')) {
+      const next = rows[i+1] || [];
+      const nums = next.filter(v => typeof v === 'number' || (v && !isNaN(parseAmount(v)) && parseAmount(v) > 0));
+      const dates = [];
+      next.forEach(v => {
+        const d = parseDate(v);
+        if (d) dates.push(d);
+      });
+      if (nums.length >= 1) billAmount = parseAmount(nums[0]);
+      if (nums.length >= 2) payMin = parseAmount(nums[1]);
+      if (dates.length >= 1) billDate = dates[0];
+      if (dates.length >= 2) payDate = dates[1];
+    }
+    if (rowText.includes('CATEGOR') && rowText.includes('DESCRIPCI') && rowText.includes('CUOTAS') && rowText.includes('MONTO')) {
+      headerIdx = i;
+      dataStartIdx = i + 1;
+      break;
+    }
+  }
+
+  if (headerIdx === -1) {
+    throw new Error('No se encontró la tabla de movimientos. ¿Es un archivo de facturación válido?');
+  }
+
+  const COL_CAT = 1, COL_DATE = 2, COL_DESC = 3, COL_CUOTAS = 6, COL_AMOUNT = 7;
+  const movements = [];
+
+  for (let i = dataStartIdx; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const cat = row[COL_CAT];
+    const desc = row[COL_DESC];
+    const amount = parseAmount(row[COL_AMOUNT]);
+    if (!desc || !amount) continue;
+
+    // Saltar bloque informativo del banco
+    const catUpper = cat ? String(cat).toUpperCase() : '';
+    if (catUpper.includes('INFORMACI') && catUpper.includes('CUOTA')) continue;
+
+    // Saltar cuotas 0/N (informativas)
+    const cuotasRaw = row[COL_CUOTAS] ? String(row[COL_CUOTAS]).trim() : '01/01';
+    const cuotaMatch = cuotasRaw.match(/^0+\/(\d+)$/);
+    if (cuotaMatch && parseInt(cuotaMatch[1]) > 1) continue;
+
+    const date = parseDate(row[COL_DATE]);
+    const parts = extractDescParts(desc);
+
+    movements.push({
+      id: 'mov_' + Math.random().toString(36).slice(2, 10),
+      bankCategory: cat ? String(cat).trim() : '',
+      date: date ? date.toISOString().slice(0,10) : null,
+      descriptionRaw: String(desc).trim(),
+      description: parts.clean,
+      userNote: parts.note,
+      cuotas: cuotasRaw,
+      amount: amount,
+      category: null,
+      person: state.persons[0] || 'SEBA',
+      personSplit: null,
+      comment: ''
+    });
+  }
+
+  // Determinar id del mes
+  let monthId, monthLabel;
+  if (billDate) {
+    const m = billDate.getMonth(), y = billDate.getFullYear();
+    monthId = MONTH_NAMES[m] + String(y).slice(2);
+    monthLabel = MONTH_NAMES[m] + ' ' + y;
+  } else {
+    const fn = fileName.toUpperCase();
+    const re = /(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|OCT|NOV|DIC|ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\D*(\d{2,4})/i;
+    const m = fn.match(re);
+    if (m) {
+      const mm = m[1].slice(0,3).toUpperCase();
+      const yy = m[2].length === 4 ? m[2].slice(2) : m[2];
+      monthId = mm + yy;
+      monthLabel = mm + ' 20' + yy;
+    } else {
+      monthId = 'M_' + Date.now();
+      monthLabel = 'Mes sin fecha';
+    }
+  }
+
+  return {
+    id: monthId,
+    label: monthLabel,
+    year: billDate ? billDate.getFullYear() : null,
+    monthNum: billDate ? billDate.getMonth() : null,
+    billDate: billDate ? billDate.toISOString().slice(0,10) : null,
+    billAmount: billAmount,
+    payMin: payMin,
+    payDate: payDate ? payDate.toISOString().slice(0,10) : null,
+    fileName: fileName,
+    importedAt: new Date().toISOString(),
+    movements: movements
+  };
+}
+
+/* ============================================================
+   AUTO-CATEGORIZACIÓN
+   ============================================================ */
+function autoCategorize(desc) {
+  const u = (desc || '').toUpperCase();
+  let best = null, bestLen = 0;
+  for (const [frag, cat] of Object.entries(state.rules)) {
+    if (u.includes(frag.toUpperCase()) && frag.length > bestLen) {
+      best = cat;
+      bestLen = frag.length;
+    }
+  }
+  return best;
+}
+
+// Devuelve { cat, confident } — confident=false si el match fue por un fragmento corto/ambiguo
+function autoCategorizeWithConfidence(desc) {
+  const u = (desc || '').toUpperCase();
+  let best = null, bestLen = 0, bestFrag = '';
+  for (const [frag, cat] of Object.entries(state.rules)) {
+    if (u.includes(frag.toUpperCase()) && frag.length > bestLen) {
+      best = cat;
+      bestLen = frag.length;
+      bestFrag = frag;
+    }
+  }
+  if (!best) return null;
+  // Confianza: alta si el fragmento tiene ≥6 caracteres o ≥2 palabras
+  const words = bestFrag.trim().split(/\s+/).length;
+  const confident = bestFrag.length >= 6 || words >= 2;
+  return { cat: best, confident };
+}
+
+function autoAssignPerson(desc) {
+  // Devuelve { person, split } o null si no hay regla
+  if (!state.personRules) return null;
+  const u = (desc || '').toUpperCase();
+  let best = null, bestLen = 0;
+  for (const [frag, rule] of Object.entries(state.personRules)) {
+    if (u.includes(frag.toUpperCase()) && frag.length > bestLen) {
+      best = rule;
+      bestLen = frag.length;
+    }
+  }
+  return best;
+}
+
+function applyAutoCategorize(movs) {
+  let auto = 0, manual = 0, uncertain = 0;
+  movs.forEach(m => {
+    if (!m.category) {
+      const result = autoCategorizeWithConfidence(m.descriptionRaw || m.description);
+      if (result) {
+        m.category = result.cat;
+        auto++;
+        if (!result.confident) {
+          m.autoUncertain = true; // marca * para revisar
+          uncertain++;
+        }
+      } else {
+        manual++;
+      }
+    }
+    const pRule = autoAssignPerson(m.descriptionRaw || m.description);
+    if (pRule) {
+      if (pRule.split) {
+        m.personSplit = {...pRule.split};
+        m.person = Object.keys(pRule.split)[0];
+      } else if (pRule.person) {
+        m.person = pRule.person;
+        m.personSplit = null;
+      }
+    }
+  });
+  return { auto, manual, uncertain };
+}
+
+/* ============================================================
+   CARGA DE ARCHIVOS
+   ============================================================ */
+async function handleFileLoad(event) {
+  const files = Array.from(event.target.files);
+  if (!files.length) return;
+  let totalAuto = 0, totalManual = 0, totalUncertain = 0, monthsLoaded = [];
+
+  for (const file of files) {
+    try {
+      const monthData = await parseExcelFile(file);
+      const stats = applyAutoCategorize(monthData.movements);
+      totalAuto += stats.auto;
+      totalManual += stats.manual;
+      totalUncertain += stats.uncertain || 0;
+      if (state.months[monthData.id]) {
+        if (!confirm(`Ya tienes datos de ${monthData.label}. ¿Reemplazar?`)) continue;
+      }
+      state.months[monthData.id] = monthData;
+      monthsLoaded.push(monthData.label);
+    } catch (err) {
+      toast(`Error en ${file.name}: ${err.message}`);
+      console.error(err);
+    }
+  }
+
+  saveState();
+  event.target.value = '';
+  if (monthsLoaded.length) {
+    let msg = `✓ ${monthsLoaded.length} mes(es) · ${totalAuto} auto-categorizado(s) · ${totalManual} pendientes`;
+    if (totalUncertain > 0) msg += ` · ${totalUncertain} marcados con * para revisar`;
+    toast(msg);
+  }
+  renderAll();
+}
+
+/* ============================================================
+   FORMATO Y COLOR
+   ============================================================ */
+function fmtCLP(n) {
+  if (n == null || isNaN(n)) return '0';
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(Math.round(n));
+  return sign + '$' + abs.toLocaleString('es-CL');
+}
+function fmtCLPshort(n) {
+  if (n == null || isNaN(n)) return '0';
+  const abs = Math.abs(n);
+  if (abs >= 1000000) return (n/1000000).toFixed(1).replace('.0','') + 'M';
+  if (abs >= 1000) return Math.round(n/1000) + 'k';
+  return Math.round(n).toString();
+}
+function fmtDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.getDate().toString().padStart(2,'0') + '/' + (d.getMonth()+1).toString().padStart(2,'0');
+}
+function formatCuotas(c) {
+  if (!c) return '—';
+  const m = c.match(/^(\d+)\/(\d+)$/);
+  if (!m) return c;
+  const act = parseInt(m[1]), tot = parseInt(m[2]);
+  if (tot === 1) return '<span style="color:var(--text-3)">·</span>';
+  const remaining = tot - act;
+  const color = remaining > 6 ? 'var(--red)' : remaining > 2 ? 'var(--yellow)' : 'var(--text-2)';
+  return `<span style="color:${color}" title="${remaining} cuota(s) restante(s)">${act}/${tot}</span>`;
+}
+
+function groupColor(group) {
+  // Grupos custom guardan su color hex directamente
+  if (state.customGroups && state.customGroups[group]) {
+    return state.customGroups[group].color;
+  }
+  return `var(--g-${(group || 'default').toLowerCase()})`;
+}
+function groupOf(catStr) {
+  const p = parseCategory(catStr);
+  return p ? p.group : null;
+}
+function subOf(catStr) {
+  const p = parseCategory(catStr);
+  return p ? p.sub : null;
+}
+function isAdjustment(catStr) {
+  // Las reversas NO se tratan como ajuste — se restan del total de la persona
+  if (catStr === 'AJUSTES > Reversa') return false;
+  return groupOf(catStr) === 'AJUSTES';
+}
+
+// Determina si un movimiento es una reversa y normaliza su monto a negativo
+function isReversa(m) {
+  return m.category === 'AJUSTES > Reversa';
+}
+function reversaAmount(m) {
+  // El banco a veces registra reversas con monto positivo — siempre las tratamos como negativo
+  return m.amount > 0 ? -m.amount : m.amount;
+}
+
+/* ============================================================
+   RENDER PRINCIPAL
+   ============================================================ */
+let personChartInst, trendChartInst, trendCatChartInst, trendPersonChartInst;
+let drilldownGroup = null;  // si está activo, filtra la tabla y charts
+
+function renderAll() {
+  // No renderizar si aún no hay usuario autenticado
+  if (!_currentUser) return;
+  const monthIds = Object.keys(state.months);
+  const hasData = monthIds.length > 0;
+
+  document.getElementById('emptyState').style.display = hasData ? 'none' : 'block';
+  document.getElementById('monthToolbar').style.display = hasData ? 'flex' : 'none';
+  document.getElementById('chartsRow').style.display = hasData ? 'grid' : 'none';
+  document.getElementById('chartsRow2').style.display = hasData ? 'grid' : 'none';
+  document.getElementById('tableSection').style.display = hasData ? 'block' : 'none';
+  document.getElementById('trendsContent').style.display = hasData ? 'block' : 'none';
+  document.getElementById('trendsEmpty').style.display = hasData ? 'none' : 'block';
+
+  // El módulo de ahorro funciona sin gastos cargados
+  renderSavings();
+
+  if (!hasData) {
+    document.getElementById('uncatBadge').style.display = 'none';
+    return;
+  }
+
+  populateMonthSelect();
+  populatePersonFilter();
+  renderMonth();
+  renderTrends();
+  renderUncategorized();
+}
+
+function populateMonthSelect() {
+  const sel = document.getElementById('monthSelect');
+  const prev = sel.value;
+  const months = sortedMonths();
+  sel.innerHTML = months.map(m => {
+    const bankTag = m.bank === 'falabella' ? ' 🏪' : '';
+    return `<option value="${m.id}">${m.label}${bankTag}</option>`;
+  }).join('');
+  if (prev && state.months[prev]) sel.value = prev;
+  else sel.value = months[months.length-1].id;
+}
+function populatePersonFilter() {
+  const sel = document.getElementById('personFilter');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="all">Todas</option>' +
+    state.persons.map(p => `<option value="${p}">${p}</option>`).join('');
+  if (prev) sel.value = prev;
+}
+function sortedMonths() {
+  return Object.values(state.months).sort((a,b) => {
+    if (a.year !== b.year) return (a.year||0) - (b.year||0);
+    return (a.monthNum||0) - (b.monthNum||0);
+  });
+}
+let _globalSearch = false;
+
+function toggleGlobalSearch() {
+  _globalSearch = !_globalSearch;
+  const btn = document.getElementById('globalSearchToggle');
+  btn.classList.toggle('active-toggle', _globalSearch);
+  btn.style.background = _globalSearch ? 'var(--accent)' : '';
+  btn.style.color = _globalSearch ? 'var(--bg)' : '';
+  onSearchInput();
+}
+
+function onSearchInput() {
+  const search = document.getElementById('searchInput').value.trim().toUpperCase();
+  if (_globalSearch && search) {
+    renderGlobalSearch(search);
+  } else {
+    // Ocultar resultados globales y volver a vista normal
+    const gr = document.getElementById('globalSearchResults');
+    if (gr) gr.style.display = 'none';
+    document.getElementById('tableSection').style.display = '';
+    document.getElementById('chartsRow').style.display = '';
+    renderMonth();
+  }
+}
+
+function renderGlobalSearch(search) {
+  // Buscar en TODOS los meses
+  const results = [];
+  Object.values(state.months).forEach(month => {
+    month.movements.forEach(m => {
+      const hit = (m.description || '').toUpperCase().includes(search) ||
+                  (m.userNote || '').toUpperCase().includes(search) ||
+                  (m.category || '').toUpperCase().includes(search) ||
+                  (m.comment || '').toUpperCase().includes(search);
+      if (hit) results.push({ month, mov: m });
+    });
+  });
+
+  // Ocultar tabla normal y charts
+  document.getElementById('tableSection').style.display = 'none';
+  document.getElementById('chartsRow').style.display = 'none';
+
+  let gr = document.getElementById('globalSearchResults');
+  if (!gr) {
+    gr = document.createElement('div');
+    gr.id = 'globalSearchResults';
+    document.getElementById('tableSection').parentNode.insertBefore(gr, document.getElementById('tableSection'));
+  }
+  gr.style.display = 'block';
+
+  const total = results.reduce((s, r) => s + (isReversa(r.mov) ? reversaAmount(r.mov) : r.mov.amount), 0);
+
+  // Ordenar por fecha desc
+  results.sort((a,b) => (b.mov.date||'').localeCompare(a.mov.date||''));
+
+  gr.innerHTML = `
+    <div class="card-h" style="margin: 20px 0 12px 0">
+      <div class="card-title">Búsqueda global: "${escapeHtml(search)}"</div>
+      <div class="card-sub">${results.length} resultado(s) · Total ${fmtCLP(total)}</div>
+    </div>
+    <div class="table-card">
+      <div class="table-wrap">
+        <table class="movs">
+          <thead><tr><th class="date">Mes</th><th class="date">Fecha</th><th>Descripción</th><th>Categoría</th><th>Persona</th><th class="amount">Monto</th></tr></thead>
+          <tbody>
+            ${results.map(({month, mov}) => {
+              const p = mov.category ? parseCategory(mov.category) : null;
+              const grp = p ? p.group : null;
+              const sub = p ? p.sub : 'Sin categorizar';
+              const grpColor = grp ? groupColor(grp) : 'var(--yellow)';
+              const grpEmoji = grp ? GROUPS[grp].emoji : '';
+              const displayAmt = isReversa(mov) ? reversaAmount(mov) : mov.amount;
+              return `<tr>
+                <td class="date" style="font-family:var(--mono); font-size:11px; color:var(--text-3)">${month.label}</td>
+                <td class="date">${mov.date ? fmtDate(mov.date) : '—'}</td>
+                <td class="desc"><div class="desc-main">${escapeHtml(mov.description)}</div>${mov.userNote ? `<div class="desc-note">${escapeHtml(mov.userNote)}</div>` : ''}</td>
+                <td><span class="cat-pill" onclick="openCatModal('${mov.id}','${month.id}')" style="border-color:${grpColor}40">${grp ? `<span class="group-emoji-bg" style="background:${grpColor}">${grpEmoji}</span>` : ''}<span class="sub-name">${sub}</span></span></td>
+                <td style="font-family:var(--mono); font-size:11px">${mov.personSplit ? Object.keys(mov.personSplit).join('/') : (mov.person || '—')}</td>
+                <td class="amount ${displayAmt<0?'neg':''}">${fmtCLP(displayAmt)}</td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="6" style="text-align:center; padding:40px; color:var(--text-3)">Sin resultados</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function getCurrentMonth() {
+  const id = document.getElementById('monthSelect').value;
+  return state.months[id];
+}
+
+/* ============================================================
+   RENDER VISTA MENSUAL
+   ============================================================ */
+function renderMonth() {
+  const month = getCurrentMonth();
+  if (!month) return;
+
+  const personFilter = document.getElementById('personFilter').value;
+  const search = document.getElementById('searchInput').value.trim().toUpperCase();
+
+  let movs = month.movements;
+  if (personFilter !== 'all') {
+    movs = movs.filter(m => {
+      if (m.personSplit) return Object.keys(m.personSplit).includes(personFilter);
+      return m.person === personFilter;
+    });
+  }
+  if (search) {
+    movs = movs.filter(m =>
+      (m.description || '').toUpperCase().includes(search) ||
+      (m.userNote || '').toUpperCase().includes(search) ||
+      (m.category || '').toUpperCase().includes(search) ||
+      (m.comment || '').toUpperCase().includes(search)
+    );
+  }
+
+  renderKPIs(month, movs);
+  renderFinancialAnalysis(month);
+  renderDrilldownBanner(movs);
+
+  let tableMovs = movs;
+  let chartMovs = movs;
+  if (drilldownGroup) {
+    tableMovs = movs.filter(m => groupOf(m.category) === drilldownGroup || (drilldownGroup === '__UNCAT__' && !m.category));
+    chartMovs = tableMovs;
+  }
+
+  renderCatChart(chartMovs);
+  renderPersonChart(chartMovs);
+  renderMerchants(chartMovs);
+  renderMovsTable(tableMovs, month);
+}
+
+function renderKPIs(month, movs) {
+  const gastos = movs.filter(m => !m.excluded && !isAdjustment(m.category)).reduce((s,m) => {
+    return s + (isReversa(m) ? reversaAmount(m) : m.amount);
+  }, 0);
+  const abonos = movs.filter(m => !m.excluded && m.category === 'AJUSTES > Abono TC').reduce((s,m) => s + m.amount, 0);
+  const reversas = movs.filter(m => !m.excluded && m.category === 'AJUSTES > Reversa').reduce((s,m) => s + m.amount, 0);
+
+  const gastosCount = movs.filter(m => !m.excluded && !isAdjustment(m.category)).length;
+  const abonosCount = movs.filter(m => !m.excluded && m.category === 'AJUSTES > Abono TC').length;
+  const uncat = movs.filter(m => !m.excluded && !m.category).length;
+
+  let cuotasFuturas = 0, cuotasFuturasCount = 0;
+  movs.forEach(m => {
+    if (m.excluded || isAdjustment(m.category)) return;
+    const cm = (m.cuotas || '').match(/^(\d+)\/(\d+)$/);
+    if (!cm) return;
+    const act = parseInt(cm[1]), tot = parseInt(cm[2]);
+    if (tot > 1 && act < tot) {
+      cuotasFuturas += m.amount * (tot - act);
+      cuotasFuturasCount++;
+    }
+  });
+
+  const byPerson = {};
+  state.persons.forEach(p => byPerson[p] = 0);
+  movs.forEach(m => {
+    if (m.excluded || isAdjustment(m.category)) return;
+    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
+    if (m.personSplit) {
+      Object.entries(m.personSplit).forEach(([p, pct]) => {
+        if (byPerson[p] !== undefined) byPerson[p] += amt * (pct/100);
+      });
+    } else if (byPerson[m.person] !== undefined) {
+      byPerson[m.person] += amt;
+    }
+  });
+
+  const kpis = [
+    { label: 'Monto facturado', value: month.billAmount, featured: true, sub: 'lo que cobra el banco', isCurrency: true },
+    { label: 'Gastos del mes', value: gastos, sub: `${gastosCount} compras`, isCurrency: true },
+    { label: 'Abonos hechos', value: abonos, sub: `${abonosCount} pagos en periodo`, isCurrency: true, neg: true },
+    { label: 'Pagar hasta', value: month.payDate, isDate: true, sub: 'fecha límite' },
+    { label: 'Cuotas a futuro', value: cuotasFuturas, isCurrency: true, sub: cuotasFuturasCount > 0 ? `${cuotasFuturasCount} compras en curso` : 'sin compromisos' },
+    { label: 'Sin categorizar', value: uncat, isCount: true, warn: uncat > 0, sub: uncat > 0 ? 'requieren input' : 'todo listo' }
+  ];
+
+  document.getElementById('kpis').innerHTML = kpis.map(k => {
+    let val;
+    if (k.isCount) val = k.value;
+    else if (k.isDate) val = k.value ? fmtDate(k.value) : '—';
+    else if (k.isCurrency) val = `<span class="currency">$</span>${Math.round(k.value).toLocaleString('es-CL')}`;
+    else val = k.value;
+    let valColor = '';
+    if (k.warn) valColor = 'color:var(--yellow)';
+    else if (k.neg && k.value > 0) valColor = 'color:var(--green)';
+    return `<div class="kpi ${k.featured ? 'featured' : ''}">
+      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-value" style="${valColor}">${val}</div>
+      ${k.sub ? `<div class="kpi-delta">${k.sub}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function getMonthIncome(month) {
+  // Ingreso del mes: override específico o sueldo base
+  if (month.income != null) return month.income;
+  return state.baseSalary || 0;
+}
+
+function renderFinancialAnalysis(month) {
+  const container = document.getElementById('financialAnalysis');
+  const income = getMonthIncome(month);
+
+  if (!state.baseSalary && month.income == null) {
+    container.style.display = 'none';
+    return;
+  }
+  container.style.display = 'block';
+
+  const gastos = month.movements
+    .filter(m => !m.excluded && !isAdjustment(m.category))
+    .reduce((s,m) => s + (isReversa(m) ? reversaAmount(m) : m.amount), 0);
+
+  const ahorro = income - gastos;
+  const tasaAhorro = income > 0 ? (ahorro / income * 100) : 0;
+  const pesoGasto = income > 0 ? (gastos / income * 100) : 0;
+
+  // Comparación con mes anterior
+  const months = sortedMonths();
+  const idx = months.findIndex(m => m.id === month.id);
+  const prevMonth = idx > 0 ? months[idx - 1] : null;
+  let varHtml = '';
+  if (prevMonth) {
+    const prevGastos = prevMonth.movements
+      .filter(m => !m.excluded && !isAdjustment(m.category))
+      .reduce((s,m) => s + (isReversa(m) ? reversaAmount(m) : m.amount), 0);
+    if (prevGastos > 0) {
+      const varPct = ((gastos - prevGastos) / prevGastos * 100);
+      const up = varPct > 0;
+      const color = up ? 'var(--red)' : 'var(--green)';
+      const arrow = up ? '▲' : '▼';
+      varHtml = `<span style="color:${color}; font-family:var(--mono); font-size:12px">${arrow} ${Math.abs(varPct).toFixed(1)}% vs ${prevMonth.label}</span>`;
+    }
+  }
+
+  // Proyección a fin de año (promedio de gasto mensual × meses restantes + acumulado)
+  const year = month.year || new Date().getFullYear();
+  const yearMonths = months.filter(m => (m.year || 0) === year);
+  const totalYearGastos = yearMonths.reduce((s, m) =>
+    s + m.movements.filter(mv => !mv.excluded && !isAdjustment(mv.category))
+      .reduce((ss,mv) => ss + (isReversa(mv) ? reversaAmount(mv) : mv.amount), 0), 0);
+  const avgMonthly = yearMonths.length > 0 ? totalYearGastos / yearMonths.length : gastos;
+  const projectedYear = avgMonthly * 12;
+  const totalYearIncome = yearMonths.reduce((s, m) => s + getMonthIncome(m), 0);
+  const avgIncome = yearMonths.length > 0 ? totalYearIncome / yearMonths.length : income;
+  const projectedYearIncome = avgIncome * 12;
+  const projectedSavings = projectedYearIncome - projectedYear;
+
+  const savingsColor = tasaAhorro >= 20 ? 'var(--green)' : tasaAhorro >= 0 ? 'var(--yellow)' : 'var(--red)';
+  const barW = Math.max(0, Math.min(100, pesoGasto));
+  const barColor = pesoGasto <= 70 ? 'var(--green)' : pesoGasto <= 100 ? 'var(--yellow)' : 'var(--red)';
+
+  container.innerHTML = `
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-h">
+        <div class="card-title">Análisis financiero</div>
+        <div class="card-sub">
+          <button class="ghost" style="padding:3px 10px; font-size:11px" onclick="editMonthIncome('${month.id}')">
+            Ingreso: $${income.toLocaleString('es-CL')} ✎
+          </button>
+        </div>
+      </div>
+
+      <!-- Barra ingreso vs gasto -->
+      <div style="margin:8px 0 16px">
+        <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px">
+          <span style="color:var(--text-2)">Gastaste <strong style="color:var(--text)">${fmtCLP(gastos)}</strong> de $${income.toLocaleString('es-CL')}</span>
+          <span style="font-family:var(--mono); color:${barColor}; font-weight:600">${pesoGasto.toFixed(0)}%</span>
+        </div>
+        <div style="height:10px; background:var(--bg-4); border-radius:5px; overflow:hidden">
+          <div style="width:${barW}%; height:100%; background:${barColor}; border-radius:5px; transition:width 0.4s"></div>
+        </div>
+      </div>
+
+      <!-- Métricas -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:12px">
+        <div style="background:var(--bg-3); border-radius:10px; padding:12px 14px">
+          <div style="font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:4px">Ahorro del mes</div>
+          <div style="font-family:var(--serif); font-size:20px; font-weight:600; color:${ahorro >= 0 ? 'var(--green)' : 'var(--red)'}">${fmtCLP(ahorro)}</div>
+        </div>
+        <div style="background:var(--bg-3); border-radius:10px; padding:12px 14px">
+          <div style="font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:4px">Tasa de ahorro</div>
+          <div style="font-family:var(--serif); font-size:20px; font-weight:600; color:${savingsColor}">${tasaAhorro.toFixed(1)}%</div>
+        </div>
+        <div style="background:var(--bg-3); border-radius:10px; padding:12px 14px">
+          <div style="font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:4px">vs Mes anterior</div>
+          <div style="font-size:14px; padding-top:4px">${varHtml || '<span style="color:var(--text-3); font-size:12px">Sin comparación</span>'}</div>
+        </div>
+        <div style="background:var(--bg-3); border-radius:10px; padding:12px 14px">
+          <div style="font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:4px">Proyección ahorro ${year}</div>
+          <div style="font-family:var(--serif); font-size:20px; font-weight:600; color:${projectedSavings >= 0 ? 'var(--green)' : 'var(--red)'}">${fmtCLP(projectedSavings)}</div>
+        </div>
+      </div>
+      ${generateInsight(tasaAhorro, pesoGasto, ahorro, varHtml, month, prevMonth)}
+    </div>
+  `;
+}
+
+function generateInsight(tasaAhorro, pesoGasto, ahorro, varHtml, month, prevMonth) {
+  const insights = [];
+  if (tasaAhorro >= 30) insights.push('🎯 Excelente tasa de ahorro. Estás muy por encima del 20% recomendado.');
+  else if (tasaAhorro >= 20) insights.push('✅ Buena tasa de ahorro, por encima del 20% recomendado.');
+  else if (tasaAhorro >= 0) insights.push('⚠️ Tu tasa de ahorro está bajo el 20% recomendado. Revisa dónde puedes recortar.');
+  else insights.push('🔴 Gastaste más de lo que ingresaste este mes. Ojo con las cuotas.');
+
+  if (pesoGasto > 100) insights.push('Estás gastando más que tu ingreso — probablemente financiando con cuotas o ahorros.');
+
+  if (!insights.length) return '';
+  return `<div style="margin-top:14px; padding:12px 14px; background:var(--bg-3); border-radius:10px; border-left:3px solid var(--accent); font-size:13px; line-height:1.5; color:var(--text-2)">
+    ${insights.join(' ')}
+  </div>`;
+}
+
+function editMonthIncome(monthId) {
+  const month = state.months[monthId];
+  if (!month) return;
+  const current = month.income != null ? month.income : (state.baseSalary || '');
+  const v = prompt(`Ingreso para ${month.label}:\n(Deja vacío para usar el sueldo base de $${(state.baseSalary||0).toLocaleString('es-CL')})`, current);
+  if (v === null) return;
+  const num = parseInt(v);
+  month.income = (v.trim() === '' || isNaN(num)) ? null : num;
+  saveState();
+  renderMonth();
+}
+
+function renderGroups(movs) {
+  // Sumar por grupo (excluyendo ajustes)
+  const groupTotals = {};
+  GROUP_KEYS.forEach(g => groupTotals[g] = 0);
+  let uncatTotal = 0, uncatCount = 0;
+
+  movs.forEach(m => {
+    if (!m.category) {
+      uncatTotal += m.amount;
+      uncatCount++;
+      return;
+    }
+    if (isAdjustment(m.category)) return;
+    const g = groupOf(m.category);
+    if (g) groupTotals[g] = (groupTotals[g] || 0) + m.amount;
+  });
+
+  const total = Object.values(groupTotals).reduce((s,v) => s + v, 0);
+  const max = Math.max(...Object.values(groupTotals), 1);
+
+  // Lista de grupos a mostrar (los que tienen valor + Sin categorizar si hay)
+  const items = GROUP_KEYS
+    .filter(g => g !== 'AJUSTES' && groupTotals[g] > 0)
+    .map(g => ({ key: g, total: groupTotals[g], color: groupColor(g), emoji: GROUPS[g].emoji, label: GROUPS[g].label }));
+
+  if (uncatCount > 0) {
+    // No mostrar en la grilla — ya tiene su propio tab
+  }
+
+  // Ordenar por total descendente
+  items.sort((a,b) => b.total - a.total);
+
+  document.getElementById('groupsGrid').innerHTML = items.map(it => {
+    const pct = total > 0 ? (it.total/total*100) : 0;
+    const widthPct = (it.total/max*100);
+    const isActive = drilldownGroup === it.key;
+    return `<div class="group-card ${isActive ? 'active' : ''}" style="--g-default:${it.color}" onclick="toggleDrilldown('${it.key}')">
+      <div class="group-card-emoji">${it.emoji}</div>
+      <div class="group-card-name">${it.label}</div>
+      <div class="group-card-amount">${fmtCLP(it.total)}</div>
+      <div class="group-card-pct">${pct.toFixed(1)}%</div>
+      <div class="group-card-bar"><div class="group-card-bar-inner" style="width:${widthPct}%; background:${it.color}"></div></div>
+    </div>`;
+  }).join('') || '<div style="color:var(--text-3); padding:20px; text-align:center; grid-column:1/-1">Sin datos para mostrar</div>';
+
+  document.getElementById('groupsSub').textContent = drilldownGroup
+    ? 'Drilldown activo · click para volver'
+    : 'Click en un grupo para hacer drilldown';
+}
+
+function toggleDrilldown(key) {
+  if (drilldownGroup === key) {
+    drilldownGroup = null;
+  } else {
+    drilldownGroup = key;
+  }
+  renderMonth();
+}
+
+function renderDrilldownBanner(movs) {
+  const banner = document.getElementById('drilldownBanner');
+  if (!drilldownGroup) {
+    banner.style.display = 'none';
+    return;
+  }
+  banner.style.display = 'block';
+  let emoji, label, color, total, count;
+  if (drilldownGroup === '__UNCAT__') {
+    emoji = '❓'; label = 'Sin categorizar'; color = 'var(--yellow)';
+    const filtered = movs.filter(m => !m.category);
+    total = filtered.reduce((s,m) => s + m.amount, 0);
+    count = filtered.length;
+  } else {
+    emoji = GROUPS[drilldownGroup].emoji;
+    label = GROUPS[drilldownGroup].label;
+    color = groupColor(drilldownGroup);
+    const filtered = movs.filter(m => groupOf(m.category) === drilldownGroup);
+    total = filtered.reduce((s,m) => s + m.amount, 0);
+    count = filtered.length;
+  }
+  banner.innerHTML = `<div class="drilldown-header" style="border-left-color:${color}">
+    <div class="emoji-large">${emoji}</div>
+    <div class="title">${label} <span style="color:var(--text-3); font-size:13px; font-weight:400">· ${count} movimientos</span></div>
+    <div class="amount">${fmtCLP(total)}</div>
+    <button class="ghost icon-btn" onclick="toggleDrilldown('${drilldownGroup}')" title="Cerrar">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>`;
+}
+
+const _collapsedGroups = new Set();
+
+function toggleGroupCollapse(grp) {
+  if (_collapsedGroups.has(grp)) _collapsedGroups.delete(grp);
+  else _collapsedGroups.add(grp);
+  const movs = getCurrentFilteredMovs();
+  if (movs) renderCatChart(movs);
+}
+
+function getCurrentFilteredMovs() {
+  const month = getCurrentMonth();
+  if (!month) return null;
+  const personFilter = document.getElementById('personFilter')?.value || 'all';
+  const search = document.getElementById('searchInput')?.value.trim().toUpperCase() || '';
+  let movs = month.movements;
+  if (personFilter !== 'all') movs = movs.filter(m => m.personSplit ? Object.keys(m.personSplit).includes(personFilter) : m.person === personFilter);
+  if (search) movs = movs.filter(m => (m.description||'').toUpperCase().includes(search)||(m.category||'').toUpperCase().includes(search));
+  return movs;
+}
+
+function renderCatChart(movs) {
+  const agg = {};
+  movs.forEach(m => {
+    if (!m.category || isAdjustment(m.category)) return;
+    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
+    agg[m.category] = (agg[m.category] || 0) + amt;
+  });
+  const data = Object.entries(agg).sort((a,b) => b[1]-a[1]);
+  const total = data.reduce((s, [_, v]) => s + v, 0);
+
+  document.getElementById('catChartTitle').textContent = 'Detalle por subcategoría';
+  document.getElementById('catChartSub').textContent = fmtCLP(total);
+
+  const wrap = document.getElementById('catTableWrap');
+  if (data.length === 0) {
+    wrap.innerHTML = '<div style="color:var(--text-3); padding:20px; text-align:center">Sin datos</div>';
+    return;
+  }
+
+  const byGroup = {};
+  data.forEach(([cat, val]) => {
+    const p = parseCategory(cat);
+    const grp = p ? p.group : '__NONE__';
+    if (!byGroup[grp]) byGroup[grp] = [];
+    byGroup[grp].push({ cat, val, sub: p ? p.sub : cat });
+  });
+
+  const maxVal = data[0][1];
+
+  const rowsHtml = Object.entries(byGroup).map(([grp, items]) => {
+    const grpTotal = items.reduce((s, r) => s + r.val, 0);
+    const grpPct = total > 0 ? (grpTotal / total * 100) : 0;
+    const grpInfo = GROUPS[grp] || { emoji: '—', label: grp };
+    const grpColor = grp !== '__NONE__' ? groupColor(grp) : 'var(--text-3)';
+    const isCollapsed = _collapsedGroups.has(grp);
+
+    const subRows = isCollapsed ? '' : items.map(({ val, sub }) => {
+      const pct = total > 0 ? (val / total * 100) : 0;
+      const barW = maxVal > 0 ? (val / maxVal * 100) : 0;
+      return `<tr style="border-bottom:1px solid var(--line)">
+        <td style="padding:9px 14px; font-size:12px; padding-left:36px; color:var(--text-2)">${sub}</td>
+        <td style="padding:9px 14px; width:40%">
+          <div style="flex:1; height:6px; background:var(--bg-4); border-radius:3px; overflow:hidden">
+            <div style="width:${barW.toFixed(1)}%; height:100%; background:${grpColor}; border-radius:3px; opacity:0.7"></div>
+          </div>
+        </td>
+        <td style="padding:9px 14px; text-align:right; font-family:var(--mono); font-size:12px; white-space:nowrap; font-weight:500">${fmtCLP(Math.round(val))}</td>
+        <td style="padding:9px 14px; text-align:right; font-family:var(--mono); font-size:11px; color:var(--text-3); white-space:nowrap; width:50px">${pct.toFixed(1)}%</td>
+      </tr>`;
+    }).join('');
+
+    return `
+      <tr style="background:var(--bg-3); border-bottom:1px solid var(--line); cursor:pointer; user-select:none"
+          onclick="toggleGroupCollapse('${grp}')" title="${isCollapsed ? 'Expandir' : 'Colapsar'}">
+        <td style="padding:10px 14px; font-weight:600; font-size:12px; font-family:var(--mono); text-transform:uppercase; letter-spacing:0.08em; color:${grpColor}; display:flex; align-items:center; gap:8px">
+          <span style="display:inline-block; width:14px; font-size:10px; opacity:0.6; flex-shrink:0">${isCollapsed ? '▶' : '▼'}</span>
+          <span>${grpInfo.emoji}</span>
+          <span>${grpInfo.label}</span>
+        </td>
+        <td style="padding:10px 14px">
+          <div style="height:4px; background:var(--bg-4); border-radius:2px; overflow:hidden">
+            <div style="width:${grpPct.toFixed(1)}%; height:100%; background:${grpColor}; border-radius:2px"></div>
+          </div>
+        </td>
+        <td style="padding:10px 14px; text-align:right; font-family:var(--serif); font-size:15px; font-weight:500; white-space:nowrap">${fmtCLP(Math.round(grpTotal))}</td>
+        <td style="padding:10px 14px; text-align:right; font-family:var(--mono); font-size:11px; color:var(--accent); font-weight:600; white-space:nowrap">${grpPct.toFixed(1)}%</td>
+      </tr>
+      ${subRows}`;
+  }).join('');
+
+  wrap.innerHTML = `
+    <table style="width:100%; border-collapse:collapse; font-size:13px;">
+      <thead>
+        <tr style="border-bottom:2px solid var(--line)">
+          <th style="padding:8px 14px; text-align:left; font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.12em; font-weight:500">Categoría</th>
+          <th style="padding:8px 14px; width:40%"></th>
+          <th style="padding:8px 14px; text-align:right; font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.12em; font-weight:500">Monto</th>
+          <th style="padding:8px 14px; text-align:right; font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.12em; font-weight:500; width:50px">%</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot>
+        <tr style="border-top:2px solid var(--line)">
+          <td style="padding:10px 14px; font-family:var(--mono); font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em">Total</td>
+          <td></td>
+          <td style="padding:10px 14px; text-align:right; font-family:var(--serif); font-size:17px; font-weight:500">${fmtCLP(Math.round(total))}</td>
+          <td style="padding:10px 14px; text-align:right; font-family:var(--mono); font-size:11px; color:var(--text-3)">100%</td>
+        </tr>
+      </tfoot>
+    </table>`;
+}
+
+/**
+ * Genera variaciones de tono dentro del color del grupo, para que las subcategorías de un mismo grupo
+ * compartan familia visual pero se distingan.
+ */
+function subColorVariant(catStr) {
+  const p = parseCategory(catStr);
+  if (!p) return 'var(--text-3)';
+  // Hash del sub para elegir luminosidad/saturación variada dentro del color del grupo
+  let h = 0;
+  for (let i = 0; i < p.sub.length; i++) h = ((h<<5)-h) + p.sub.charCodeAt(i);
+  // Resolver el color del grupo a HEX
+  const baseVar = `--g-${p.group.toLowerCase()}`;
+  const hex = getComputedStyle(document.body).getPropertyValue(baseVar).trim() || '#888';
+  // Convertir hex a HSL y rotar levemente el tono
+  const { h: bh, s: bs, l: bl } = hexToHsl(hex);
+  const offset = (Math.abs(h) % 30) - 15;  // ±15deg
+  const lOffset = ((Math.abs(h>>3) % 20) - 10);  // ±10%
+  return hslString(bh + offset, Math.max(20, Math.min(80, bs)), Math.max(35, Math.min(75, bl + lOffset)));
+}
+function hexToHsl(hex) {
+  hex = hex.replace('#','');
+  const r = parseInt(hex.slice(0,2),16)/255;
+  const g = parseInt(hex.slice(2,4),16)/255;
+  const b = parseInt(hex.slice(4,6),16)/255;
+  const max = Math.max(r,g,b), min = Math.min(r,g,b);
+  let h, s, l = (max+min)/2;
+  if (max === min) { h = s = 0; }
+  else {
+    const d = max - min;
+    s = l > 0.5 ? d/(2-max-min) : d/(max+min);
+    switch(max) {
+      case r: h = (g-b)/d + (g<b ? 6:0); break;
+      case g: h = (b-r)/d + 2; break;
+      case b: h = (r-g)/d + 4; break;
+    }
+    h *= 60;
+  }
+  return { h, s: s*100, l: l*100 };
+}
+function hslString(h, s, l) {
+  return `hsl(${Math.round(h)}, ${Math.round(s)}%, ${Math.round(l)}%)`;
+}
+
+function renderPersonChart(movs) {
+  const byPerson = {};
+  state.persons.forEach(p => byPerson[p] = 0);
+  movs.forEach(m => {
+    if (isAdjustment(m.category)) return;
+    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
+    if (m.personSplit) {
+      Object.entries(m.personSplit).forEach(([p, pct]) => {
+        if (byPerson[p] !== undefined) byPerson[p] += amt * (pct/100);
+      });
+    } else if (byPerson[m.person] !== undefined) {
+      byPerson[m.person] += amt;
+    }
+  });
+  const ctx = document.getElementById('personChart');
+  if (personChartInst) personChartInst.destroy();
+  const labels = Object.keys(byPerson);
+  const values = Object.values(byPerson);
+  const colors = ['#d4a574','#7b9dd4','#6ec79a','#b08bd4','#e87766','#7ac4be'];
+  const textColor = getComputedStyle(document.body).getPropertyValue('--text-2').trim();
+  const lineColor = getComputedStyle(document.body).getPropertyValue('--line').trim();
+  const labelColor = getComputedStyle(document.body).getPropertyValue('--text').trim();
+  personChartInst = new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets: [{ data: values, backgroundColor: labels.map((_, i) => colors[i % colors.length]), borderRadius: 6, barThickness: 28 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, indexAxis: 'y',
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => fmtCLP(ctx.parsed.x) } } },
+      scales: {
+        x: { ticks: { color: textColor, callback: v => fmtCLPshort(v) }, grid: { color: lineColor } },
+        y: { ticks: { color: labelColor, font: { family: 'JetBrains Mono', size: 11 } }, grid: { display: false } }
+      }
+    }
+  });
+}
+
+function renderMerchants(movs) {
+  const agg = {};
+  movs.forEach(m => {
+    if (isAdjustment(m.category)) return;
+    const name = (m.description || '').replace(/\s+SANTIAGO|\s+LAS CONDES|\s+MAIPU|\s+PROVIDENCIA|\s+VITACURA|\s+LAMPA/gi, '').trim();
+    agg[name] = (agg[name] || 0) + m.amount;
+  });
+  const top = Object.entries(agg).sort((a,b) => b[1]-a[1]).slice(0, 8);
+  document.getElementById('merchantsList').innerHTML = top.map(([name, val]) => `
+    <div class="merchant-row">
+      <div class="merchant-name">${name}</div>
+      <div class="merchant-amount">${fmtCLP(val)}</div>
+    </div>
+  `).join('') || '<div style="color:var(--text-3); padding:20px; text-align:center">Sin movimientos</div>';
+}
+
+function toggleExcluded(monthId, movId) {
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  mov.excluded = !mov.excluded;
+  saveState();
+  // Re-render parcial: actualizar clase de la fila + barra de totales
+  const tr = document.querySelector(`tr[data-id="${movId}"]`);
+  if (tr) tr.classList.toggle('excluded-row', !!mov.excluded);
+  renderMovsTotalsBar(state.months[monthId]);
+}
+
+function renderMovsTotalsBar(month) {
+  const bar = document.getElementById('movsTotalsRow');
+  if (!bar) return;
+
+  // Calcular totales por persona excluyendo ajustes y excluidos
+  const byPerson = {};
+  state.persons.forEach(p => byPerson[p] = 0);
+
+  const activeFilter = document.getElementById('personFilter').value;
+
+  // Para análisis: necesitamos TODOS los movimientos del mes (sin filtro de persona/búsqueda)
+  month.movements.forEach(m => {
+    if (m.excluded || isAdjustment(m.category)) return;
+    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
+    if (m.personSplit) {
+      Object.entries(m.personSplit).forEach(([p, pct]) => {
+        if (byPerson[p] !== undefined) byPerson[p] += amt * (pct / 100);
+      });
+    } else if (byPerson[m.person] !== undefined) {
+      byPerson[m.person] += amt;
+    }
+  });
+
+  const billAmount = month.billAmount || 0;
+  const sumPersons = Object.values(byPerson).reduce((s, v) => s + v, 0);
+  const diff = sumPersons - billAmount;
+  const absDiff = Math.abs(diff);
+  const cuadra = billAmount > 0 && absDiff < 500;
+
+  // --- Chips de persona (clickeables como filtro) ---
+  const personChips = state.persons
+    .filter(p => byPerson[p] > 0)
+    .map(p => {
+      const isActive = activeFilter === p;
+      return `<div class="tot-chip ${isActive ? 'active' : ''}" onclick="filterByPerson('${p}')" title="Filtrar por ${p}">
+        <span class="name">${p}</span>
+        <span class="val">${fmtCLP(Math.round(byPerson[p]))}</span>
+      </div>`;
+    }).join('');
+
+  // --- Indicador de cuadratura ---
+  let diffHtml = '';
+  let analysisHtml = '';
+
+  if (billAmount > 0) {
+    const pct = (absDiff / billAmount * 100).toFixed(1);
+    if (cuadra) {
+      diffHtml = `<span class="diff-ok">✓ Cuadra</span>`;
+    } else {
+      const sign = diff > 0 ? '+' : '-';
+      const cls = diff > 0 ? 'diff-warn' : 'diff-err';
+      diffHtml = `
+        <span class="${cls}">${sign}${fmtCLP(absDiff)} (${pct}%)</span>
+        <button class="ghost" style="padding:4px 10px; font-size:11px; margin-left:6px" onclick="toggleGapAnalysis()" id="gapAnalysisBtn">
+          🔍 Analizar
+        </button>`;
+    }
+  }
+
+  bar.innerHTML = `
+    <span class="tot-label">Suma por persona</span>
+    ${personChips}
+    <div class="tot-bill">
+      <span class="tot-label">Facturado</span>
+      <span class="bill-val">${fmtCLP(billAmount)}</span>
+      ${diffHtml}
+    </div>
+  `;
+
+  // Renderizar panel de análisis si está abierto
+  if (!cuadra && window._gapAnalysisOpen) {
+    renderGapAnalysis(month, byPerson, sumPersons, billAmount, diff);
+  } else {
+    const existing = document.getElementById('gapAnalysisPanel');
+    if (existing) existing.remove();
+  }
+}
+
+let _gapAnalysisOpen = false;
+window._gapAnalysisOpen = false;
+
+function toggleGapAnalysis() {
+  window._gapAnalysisOpen = !window._gapAnalysisOpen;
+  const month = getCurrentMonth();
+  if (month) renderMovsTotalsBar(month);
+}
+
+function renderGapAnalysis(month, byPerson, sumPersons, billAmount, diff) {
+  // Eliminar panel previo
+  const existing = document.getElementById('gapAnalysisPanel');
+  if (existing) existing.remove();
+
+  const absDiff = Math.abs(diff);
+  const sign = diff > 0 ? '+' : '-';
+
+  // Causas posibles
+  const causes = [];
+
+  // 1. Movimientos sin persona asignada a ninguna (debería ser 0, pero por si acaso)
+  const sinPersona = month.movements.filter(m => !m.excluded && !isAdjustment(m.category) && !m.person && !m.personSplit);
+  if (sinPersona.length > 0) {
+    const tot = sinPersona.reduce((s, m) => s + m.amount, 0);
+    causes.push({ icon: '👤', label: 'Sin persona asignada', detail: `${sinPersona.length} movimiento(s)`, amount: tot, severity: 'err' });
+  }
+
+  // 2. Excluidos manualmente
+  const excluidos = month.movements.filter(m => m.excluded && !isAdjustment(m.category));
+  if (excluidos.length > 0) {
+    const tot = excluidos.reduce((s, m) => s + m.amount, 0);
+    causes.push({ icon: '☑️', label: 'Excluidos manualmente', detail: `${excluidos.length} movimiento(s) marcados como excluidos`, amount: tot, severity: 'warn' });
+  }
+
+  // 3. Ajustes / abonos TC que el banco sí incluye en facturado
+  const abonos = month.movements.filter(m => m.category === 'AJUSTES > Abono TC');
+  if (abonos.length > 0) {
+    const tot = abonos.reduce((s, m) => s + m.amount, 0);
+    causes.push({ icon: '↩️', label: 'Abonos TC en el periodo', detail: 'El banco los resta del facturado pero tú los incluyes como movimiento', amount: tot, severity: 'info' });
+  }
+
+  // 4. Reversas
+  const reversas = month.movements.filter(m => m.category === 'AJUSTES > Reversa');
+  if (reversas.length > 0) {
+    const tot = reversas.reduce((s, m) => s + m.amount, 0);
+    causes.push({ icon: '↩️', label: 'Reversas / anulaciones', detail: 'Devoluciones que reducen el total real', amount: tot, severity: 'info' });
+  }
+
+  // 5. Sin categorizar (pueden tener monto significativo)
+  const sinCat = month.movements.filter(m => !m.excluded && !m.category);
+  if (sinCat.length > 0) {
+    const tot = sinCat.reduce((s, m) => s + m.amount, 0);
+    causes.push({ icon: '❓', label: 'Sin categorizar', detail: `${sinCat.length} movimiento(s) pendientes — están incluidos en la suma de personas pero pueden distorsionar`, amount: tot, severity: tot > absDiff * 0.5 ? 'warn' : 'info' });
+  }
+
+  // 6. Splits que no suman 100%
+  const splitsMalos = month.movements.filter(m => {
+    if (!m.personSplit || m.excluded) return false;
+    const sum = Object.values(m.personSplit).reduce((s, v) => s + v, 0);
+    return Math.abs(sum - 100) > 1;
+  });
+  if (splitsMalos.length > 0) {
+    const tot = splitsMalos.reduce((s, m) => s + m.amount, 0);
+    causes.push({ icon: '⚠️', label: 'Splits con porcentaje incorrecto', detail: `${splitsMalos.length} movimiento(s) cuyo reparto no suma 100%`, amount: tot, severity: 'err' });
+  }
+
+  // Si no hay causas detectadas
+  if (causes.length === 0) {
+    causes.push({ icon: '🔎', label: 'Causa no identificada automáticamente', detail: `Diferencia de ${fmtCLP(absDiff)} entre suma de personas (${fmtCLP(sumPersons)}) y monto facturado (${fmtCLP(billAmount)}). Puede ser un redondeo del banco o un movimiento no importado.`, amount: null, severity: 'info' });
+  }
+
+  const severityColor = { err: 'var(--red)', warn: 'var(--yellow)', info: 'var(--text-2)' };
+  const severityBg = { err: 'rgba(232,119,102,0.07)', warn: 'rgba(232,200,120,0.07)', info: 'transparent' };
+
+  const panel = document.createElement('div');
+  panel.id = 'gapAnalysisPanel';
+  panel.style.cssText = `
+    margin-top: 10px;
+    background: var(--bg-2);
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    overflow: hidden;
+    animation: fadeIn 0.2s ease;
+  `;
+  panel.innerHTML = `
+    <div style="padding:14px 18px; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px">
+      <div>
+        <span style="font-family:var(--serif); font-size:16px; font-weight:500">Análisis de diferencia</span>
+        <span style="font-family:var(--mono); font-size:11px; color:var(--text-3); margin-left:10px">
+          Suma personas ${fmtCLP(Math.round(sumPersons))} · Facturado ${fmtCLP(billAmount)} · Diferencia <strong style="color:${diff > 0 ? 'var(--yellow)' : 'var(--red)'}">${sign}${fmtCLP(absDiff)}</strong>
+        </span>
+      </div>
+      <button class="ghost icon-btn" onclick="toggleGapAnalysis()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div style="padding:12px 18px; display:flex; flex-direction:column; gap:8px">
+      ${causes.map(c => `
+        <div style="display:flex; align-items:flex-start; gap:14px; padding:12px 14px; border-radius:8px; background:${severityBg[c.severity]}; border:1px solid var(--line)">
+          <span style="font-size:18px; flex-shrink:0; margin-top:1px">${c.icon}</span>
+          <div style="flex:1; min-width:0">
+            <div style="font-weight:600; font-size:13px; color:${severityColor[c.severity]}">${c.label}</div>
+            <div style="font-size:12px; color:var(--text-2); margin-top:2px">${c.detail}</div>
+          </div>
+          ${c.amount !== null ? `<div style="font-family:var(--mono); font-size:13px; font-weight:600; white-space:nowrap; color:${severityColor[c.severity]}">${fmtCLP(Math.round(c.amount))}</div>` : ''}
+        </div>
+      `).join('')}
+    </div>
+  `;
+
+  // Insertar después de la barra de totales
+  const bar = document.getElementById('movsTotalsRow');
+  bar.parentNode.insertBefore(panel, bar.nextSibling);
+}
+
+function filterByPerson(person) {
+  const sel = document.getElementById('personFilter');
+  if (sel.value === person) {
+    sel.value = 'all'; // toggle: click en el mismo = desactivar filtro
+  } else {
+    sel.value = person;
+  }
+  renderMonth();
+}
+
+function renderMovsTable(movs, month) {
+  const sorted = [...movs].sort((a,b) => {
+    if (!a.date) return 1; if (!b.date) return -1;
+    return b.date.localeCompare(a.date);
+  });
+  document.getElementById('movsCount').textContent = `${sorted.length} movs`;
+
+  const tbody = document.getElementById('movsBody');
+  tbody.innerHTML = sorted.map(m => {
+    const isUncat = !m.category;
+    const displayAmt = isReversa(m) ? reversaAmount(m) : m.amount;
+    const isNeg = displayAmt < 0;
+    const isExcl = !!m.excluded;
+    const p = m.category ? parseCategory(m.category) : null;
+    const grp = p ? p.group : null;
+    const grpEmoji = grp ? GROUPS[grp].emoji : '';
+    const sub = p ? p.sub : 'Sin categorizar';
+    const grpColor = grp ? groupColor(grp) : 'var(--yellow)';
+
+    // Combinar las dos notas con el mismo estilo (cursiva dorada)
+    const notes = [];
+    if (m.userNote) notes.push(m.userNote);
+    if (m.comment) notes.push(m.comment);
+    const noteHtml = notes.length
+      ? `<div class="desc-note" title="${escapeHtml(notes.join(' · '))}">${escapeHtml(notes.join(' · '))}</div>`
+      : '';
+
+    return `
+      <tr class="${isUncat ? 'uncategorized' : ''} ${isExcl ? 'excluded-row' : ''}" data-id="${m.id}">
+        <td class="excl-cell">
+          <input type="checkbox" class="excl-cb" ${isExcl ? 'checked' : ''}
+            title="${isExcl ? 'Incluir en suma' : 'Excluir de suma'}"
+            onchange="toggleExcluded('${month.id}','${m.id}')">
+        </td>
+        <td class="date">${m.date ? fmtDate(m.date) : '—'}</td>
+        <td class="desc">
+          <div class="desc-main" title="${escapeHtml(m.descriptionRaw || m.description)}">${escapeHtml(m.description)}</div>
+          ${noteHtml}
+        </td>
+        <td>
+          <span class="cat-pill ${isUncat ? 'uncategorized' : ''}" onclick="openCatModal('${m.id}','${month.id}')" style="${grp ? `border-color:${grpColor}40` : ''}${m.autoUncertain ? '; border-style:dashed' : ''}">
+            ${grp ? `<span class="group-emoji-bg" style="background:${grpColor}">${grpEmoji}</span>` : ''}
+            <span class="sub-name">${sub}${m.autoUncertain ? ' <span style="color:var(--yellow)" title="Auto-categorizado, revisar">*</span>' : ''}</span>
+          </span>
+        </td>
+        <td class="cuotas">${formatCuotas(m.cuotas)}</td>
+        <td>
+          <div class="person-chips">
+            ${state.persons.map(pn => {
+              const splitPct = m.personSplit ? m.personSplit[pn] : null;
+              const isActive = m.personSplit ? !!splitPct : (m.person === pn);
+              const cls = m.personSplit ? (splitPct ? 'split' : '') : (isActive ? 'active' : '');
+              const label = (m.personSplit && splitPct) ? `${pn} <span style="opacity:.7">${splitPct}%</span>` : pn;
+              return `<span class="person-chip ${cls}"
+                    onclick="setPerson('${month.id}','${m.id}','${pn}', event)" title="Click: asignar a ${pn} · Shift+Click: dividir 50/50">${label}</span>`;
+            }).join('')}
+            <button class="ghost icon-btn" style="width:24px; height:22px; padding:0; font-size:14px; margin-left:4px" title="Dividir gasto por porcentaje" onclick="openSplitModal('${month.id}','${m.id}')">÷</button>
+          </div>
+        </td>
+        <td class="amount ${isNeg ? 'neg' : ''}">${fmtCLP(displayAmt)}</td>
+        <td style="white-space:nowrap">
+          <button class="ghost icon-btn" title="Editar comentario" onclick="editComment('${month.id}','${m.id}')">${m.comment ? '📝' : '✎'}</button>
+          ${receiptButton(month.id, m, 'table')}
+        </td>
+      </tr>
+    `;
+  }).join('') || `<tr><td colspan="8" style="text-align:center; color:var(--text-3); padding:40px">Sin movimientos con esos filtros</td></tr>`;
+
+  // ── Vista tarjetas (mobile) ──
+  const cardsWrap = document.getElementById('movsCards');
+  if (cardsWrap) {
+    cardsWrap.innerHTML = sorted.map(m => {
+      const isUncat = !m.category;
+      const displayAmt = isReversa(m) ? reversaAmount(m) : m.amount;
+      const isNeg = displayAmt < 0;
+      const isExcl = !!m.excluded;
+      const p = m.category ? parseCategory(m.category) : null;
+      const grp = p ? p.group : null;
+      const grpEmoji = grp ? GROUPS[grp].emoji : '';
+      const sub = p ? p.sub : 'Sin categorizar';
+      const grpColor = grp ? groupColor(grp) : 'var(--yellow)';
+      const notes = [];
+      if (m.userNote) notes.push(m.userNote);
+      if (m.comment) notes.push(m.comment);
+      const noteHtml = notes.length ? `<div class="mov-card-note">${escapeHtml(notes.join(' · '))}</div>` : '';
+      const cuotasFmt = formatCuotas(m.cuotas);
+
+      return `
+        <div class="mov-card ${isUncat ? 'uncategorized' : ''} ${isExcl ? 'excluded' : ''}" data-id="${m.id}">
+          <div class="mov-card-top">
+            <div class="mov-card-desc">
+              <div class="mov-card-date">${m.date ? fmtDate(m.date) : '—'}</div>
+              ${escapeHtml(m.description)}
+              ${noteHtml}
+            </div>
+            <div class="mov-card-amount ${isNeg ? 'neg' : ''}">${fmtCLP(displayAmt)}</div>
+          </div>
+          <div class="mov-card-catrow">
+            <span class="cat-pill ${isUncat ? 'uncategorized' : ''}" onclick="openCatModal('${m.id}','${month.id}')" style="${grp ? `border-color:${grpColor}40` : ''}${m.autoUncertain ? '; border-style:dashed' : ''}">
+              ${grp ? `<span class="group-emoji-bg" style="background:${grpColor}">${grpEmoji}</span>` : ''}
+              <span class="sub-name">${sub}${m.autoUncertain ? ' <span style="color:var(--yellow)">*</span>' : ''}</span>
+            </span>
+            ${cuotasFmt && cuotasFmt !== '·' ? `<span class="mov-card-cuotas">${cuotasFmt} cuotas</span>` : ''}
+            <div style="margin-left:auto; display:flex; gap:4px">
+              <button class="ghost icon-btn" style="width:30px;height:30px" title="Comentario" onclick="editComment('${month.id}','${m.id}')">${m.comment ? '📝' : '✎'}</button>
+              ${receiptButton(month.id, m, 'card')}
+              <label class="ghost icon-btn" style="width:30px;height:30px; display:flex; align-items:center; justify-content:center" title="Excluir">
+                <input type="checkbox" class="excl-cb" ${isExcl ? 'checked' : ''} onchange="toggleExcluded('${month.id}','${m.id}')" style="margin:0">
+              </label>
+            </div>
+          </div>
+          <div class="mov-card-persons">
+            ${state.persons.map(pn => {
+              const splitPct = m.personSplit ? m.personSplit[pn] : null;
+              const isActive = m.personSplit ? !!splitPct : (m.person === pn);
+              const cls = m.personSplit ? (splitPct ? 'split' : '') : (isActive ? 'active' : '');
+              const label = (m.personSplit && splitPct) ? `${pn} ${splitPct}%` : pn;
+              return `<span class="person-chip ${cls}" onclick="setPerson('${month.id}','${m.id}','${pn}', event)">${label}</span>`;
+            }).join('')}
+            <button class="ghost icon-btn split-btn" title="Dividir" onclick="openSplitModal('${month.id}','${m.id}')">÷</button>
+          </div>
+        </div>
+      `;
+    }).join('') || `<div style="text-align:center; color:var(--text-3); padding:40px">Sin movimientos con esos filtros</div>`;
+  }
+
+  // Renderizar barra de totales por persona
+  renderMovsTotalsBar(month);
+}
+
+function escapeHtml(s) {
+  if (!s) return '';
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* ============================================================
+   ACCIONES
+   ============================================================ */
+function setPerson(monthId, movId, person, event) {
+  event.stopPropagation();
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  if (event.shiftKey) {
+    if (!mov.personSplit) mov.personSplit = { [mov.person]: 50 };
+    if (mov.personSplit[person]) {
+      delete mov.personSplit[person];
+      if (Object.keys(mov.personSplit).length === 1) {
+        mov.person = Object.keys(mov.personSplit)[0];
+        mov.personSplit = null;
+      }
+    } else {
+      const n = Object.keys(mov.personSplit).length + 1;
+      const pct = Math.round(100/n);
+      Object.keys(mov.personSplit).forEach(k => mov.personSplit[k] = pct);
+      mov.personSplit[person] = 100 - pct*(n-1);
+    }
+  } else {
+    mov.person = person;
+    mov.personSplit = null;
+  }
+  saveState();
+  renderMonth();
+}
+
+/* ============================================================
+   SPLIT MODAL
+   ============================================================ */
+let _splitContext = null;  // { monthId, movId, mode, draft: {persona: pct} }
+
+function openSplitModal(monthId, movId) {
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  // Inicializar draft desde el split actual o desde "person"
+  // null = persona NO está en el split. número (incluido 0) = está activa con ese %.
+  const draft = {};
+  state.persons.forEach(p => draft[p] = null);
+  if (mov.personSplit) {
+    Object.entries(mov.personSplit).forEach(([p, v]) => {
+      if (draft[p] !== undefined) draft[p] = v;
+    });
+  } else if (mov.person && draft[mov.person] !== undefined) {
+    draft[mov.person] = 100;
+  } else if (state.persons.length > 0) {
+    draft[state.persons[0]] = 100;
+  }
+  _splitContext = { monthId, movId, mode: 'pct', draft, amount: mov.amount };
+
+  document.getElementById('splitModalDesc').innerHTML =
+    `<strong>${escapeHtml(mov.description)}</strong>` +
+    (mov.userNote ? ` <em style="color:var(--accent)">— ${escapeHtml(mov.userNote)}</em>` : '');
+  document.getElementById('splitTotalAmount').textContent = fmtCLP(mov.amount);
+  document.getElementById('learnPersonRule').checked = false;
+  setSplitMode('pct');
+  renderSplitRows();
+  document.getElementById('splitModal').classList.add('visible');
+}
+
+function setSplitMode(mode) {
+  if (!_splitContext) return;
+  _splitContext.mode = mode;
+  document.querySelectorAll('.split-mode-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === mode);
+  });
+  renderSplitRows();
+}
+
+function renderSplitRows() {
+  if (!_splitContext) return;
+  const { draft, mode, amount } = _splitContext;
+  const container = document.getElementById('splitRows');
+  container.innerHTML = state.persons.map(p => {
+    const enabled = draft[p] !== null && draft[p] !== undefined;
+    const pct = enabled ? draft[p] : 0;
+    const amt = amount * (pct/100);
+
+    if (mode === 'pct') {
+      return `<div class="split-row ${enabled ? '' : 'disabled'}">
+        <div class="person-name">
+          <input type="checkbox" ${enabled ? 'checked' : ''} onchange="toggleSplitPerson('${p}', this.checked)">
+          <span>${p}</span>
+        </div>
+        <div class="pct-input">
+          <input type="number" step="1" min="0" max="100" value="${pct}" ${enabled ? '' : 'disabled'} oninput="updateSplitPct('${p}', this.value)" onfocus="this.select()">
+        </div>
+        <div class="amount-result">${fmtCLP(amt)}</div>
+      </div>`;
+    } else {
+      return `<div class="split-row ${enabled ? '' : 'disabled'}">
+        <div class="person-name">
+          <input type="checkbox" ${enabled ? 'checked' : ''} onchange="toggleSplitPerson('${p}', this.checked)">
+          <span>${p}</span>
+        </div>
+        <div class="pct-input" style="--curr:'$'">
+          <input type="number" step="100" min="0" value="${Math.round(amt)}" ${enabled ? '' : 'disabled'} oninput="updateSplitAmount('${p}', this.value)" onfocus="this.select()" style="padding-right:10px">
+        </div>
+        <div class="amount-result">${pct.toFixed(1)}%</div>
+      </div>`;
+    }
+  }).join('');
+
+  updateSplitSummary();
+}
+
+function toggleSplitPerson(p, enabled) {
+  if (!_splitContext) return;
+  if (enabled) {
+    // Activar persona. Si tenía un valor previo lo conservamos (no debería, pero por si acaso); si no, intentar autorrellenar.
+    if (_splitContext.draft[p] === null || _splitContext.draft[p] === undefined) {
+      // Autorrellenar: si la suma actual es < 100, asignarle el restante; si no, 0.
+      const currentSum = Object.values(_splitContext.draft).reduce((s,v) => s + (v || 0), 0);
+      const remaining = 100 - currentSum;
+      _splitContext.draft[p] = remaining > 0 ? remaining : 0;
+    }
+  } else {
+    _splitContext.draft[p] = null;
+  }
+  renderSplitRows();
+}
+
+function updateSplitPct(p, val) {
+  if (!_splitContext) return;
+  const v = parseFloat(val);
+  _splitContext.draft[p] = isNaN(v) ? 0 : Math.max(0, Math.min(100, v));
+  updateSplitSummary();
+}
+
+function updateSplitAmount(p, val) {
+  if (!_splitContext) return;
+  const amt = parseFloat(val);
+  if (isNaN(amt) || _splitContext.amount <= 0) return;
+  const pct = (amt / _splitContext.amount) * 100;
+  _splitContext.draft[p] = Math.max(0, Math.min(100, pct));
+  updateSplitSummary();
+}
+
+function updateSplitSummary() {
+  if (!_splitContext) return;
+  const { draft, amount, mode } = _splitContext;
+  // Suma ignorando los null (inactivas)
+  const sum = Object.values(draft).reduce((s,v) => s + (v || 0), 0);
+  const summary = document.getElementById('splitSummary');
+  const total = document.getElementById('splitSummaryTotal');
+  const diff = Math.abs(sum - 100);
+  if (diff < 0.5) {
+    summary.className = 'split-summary ok';
+    total.textContent = '✓ 100%';
+  } else {
+    summary.className = 'split-summary error';
+    total.textContent = sum.toFixed(1) + '% · ' + (sum > 100 ? `excede ${(sum-100).toFixed(1)}%` : `falta ${(100-sum).toFixed(1)}%`);
+  }
+  // Actualizar valores mostrados (amount o pct) en cada fila sin re-render completo (mantiene foco)
+  const rows = document.querySelectorAll('#splitRows .split-row');
+  rows.forEach((row, i) => {
+    const p = state.persons[i];
+    const enabled = draft[p] !== null && draft[p] !== undefined;
+    const pct = enabled ? draft[p] : 0;
+    const amt = amount * (pct/100);
+    const result = row.querySelector('.amount-result');
+    if (mode === 'pct') {
+      result.textContent = fmtCLP(amt);
+    } else {
+      result.textContent = pct.toFixed(1) + '%';
+    }
+  });
+}
+
+function splitPreset(preset) {
+  if (!_splitContext) return;
+  const persons = state.persons;
+  const { draft } = _splitContext;
+  // Reset todos a inactivo
+  Object.keys(draft).forEach(p => draft[p] = null);
+  if (preset === 'equal') {
+    const n = persons.length;
+    const base = Math.floor(100/n);
+    persons.forEach((p, i) => draft[p] = base);
+    draft[persons[0]] += 100 - base*n;
+  } else if (preset === '5050') {
+    if (persons.length >= 2) { draft[persons[0]] = 50; draft[persons[1]] = 50; }
+  } else if (preset === '6040') {
+    if (persons.length >= 2) { draft[persons[0]] = 60; draft[persons[1]] = 40; }
+  } else if (preset === '7030') {
+    if (persons.length >= 2) { draft[persons[0]] = 70; draft[persons[1]] = 30; }
+  } else if (preset === 'full1') {
+    if (persons.length >= 1) draft[persons[0]] = 100;
+  }
+  renderSplitRows();
+}
+
+function applySplit() {
+  if (!_splitContext) return;
+  const { monthId, movId, draft } = _splitContext;
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+
+  // Construir personSplit limpio: solo personas activas con > 0
+  const split = {};
+  Object.entries(draft).forEach(([p, v]) => {
+    if (v !== null && v !== undefined && v > 0.05) split[p] = Math.round(v * 10) / 10;
+  });
+  const sum = Object.values(split).reduce((s,v) => s + v, 0);
+
+  if (Object.keys(split).length === 0) {
+    toast('Ningún porcentaje asignado');
+    return;
+  }
+
+  if (Object.keys(split).length === 1 && Math.abs(sum - 100) < 0.5) {
+    mov.person = Object.keys(split)[0];
+    mov.personSplit = null;
+  } else {
+    mov.personSplit = split;
+    mov.person = Object.keys(split)[0];
+  }
+
+  if (document.getElementById('learnPersonRule').checked) {
+    const frag = extractMerchantKey(mov.descriptionRaw || mov.description);
+    if (frag) {
+      if (!state.personRules) state.personRules = {};
+      state.personRules[frag] = mov.personSplit ? { split: {...mov.personSplit} } : { person: mov.person };
+      let applied = 0;
+      Object.values(state.months).forEach(m => {
+        m.movements.forEach(mv => {
+          if (mv.id === mov.id) return;
+          const desc = (mv.descriptionRaw || mv.description || '').toUpperCase();
+          if (!desc.includes(frag)) return;
+          if (mov.personSplit) { mv.personSplit = {...mov.personSplit}; mv.person = mov.person; }
+          else { mv.person = mov.person; mv.personSplit = null; }
+          applied++;
+        });
+      });
+      if (applied > 0) toast(`✓ Split aplicado a ${applied} movimiento(s) más`);
+    }
+  }
+
+  saveState();
+  closeModal('splitModal');
+  renderMonth();
+}
+
+function clearSplit() {
+  if (!_splitContext) return;
+  const { monthId, movId } = _splitContext;
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  mov.personSplit = null;
+  // Mantener la primera persona como fallback
+  if (!mov.person) mov.person = state.persons[0];
+  saveState();
+  closeModal('splitModal');
+  renderMonth();
+}
+
+let _modalContext = null;
+function openCatModal(movId, monthId) {
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  _modalContext = { monthId, movId };
+
+  const fullDesc = mov.descriptionRaw || mov.description;
+  const noteSuffix = mov.userNote ? ` <em style="color:var(--accent)">(${escapeHtml(mov.userNote)})</em>` : '';
+  document.getElementById('catModalDesc').innerHTML = escapeHtml(fullDesc) + noteSuffix;
+
+  // Historial de este comercio
+  const key = extractMerchantKey(fullDesc);
+  const history = key ? getCommerceHistory(key) : [];
+  const histContainer = document.getElementById('catHistorySection');
+  if (history.length) {
+    histContainer.style.display = 'block';
+    document.getElementById('catHistoryList').innerHTML = history.map(h => {
+      const p = parseCategory(h.cat);
+      const grp = p ? GROUPS[p.group] : null;
+      const safe = h.cat.replace(/'/g,"\\'");
+      return `<button class="cat-option suggested" onclick="assignCat('${safe}')" style="display:inline-flex; align-items:center; gap:6px">
+        ${grp ? grp.emoji : ''}
+        <span>${p ? p.sub : h.cat}</span>
+        <span style="opacity:0.5; font-size:10px; font-family:var(--mono)">${h.count}x</span>
+      </button>`;
+    }).join('');
+  } else {
+    histContainer.style.display = 'none';
+  }
+
+  // Sugerencias por tokens
+  const sug = computeSuggestions(mov.descriptionRaw || mov.description, mov.userNote);
+  const sugContainer = document.getElementById('suggestedCats');
+  const sugTitle = document.getElementById('suggestedTitle');
+  if (sug.length) {
+    sugTitle.style.display = 'block';
+    sugContainer.innerHTML = sug.map(c => renderCatOption(c, true)).join('');
+  } else {
+    sugTitle.style.display = 'none';
+    sugContainer.innerHTML = '';
+  }
+
+  // Todas agrupadas
+  document.getElementById('allCatsByGroup').innerHTML = GROUP_KEYS.map(g => {
+    const subs = state.categories[g] || [];
+    if (!subs.length) return '';
+    return `<div class="cat-group-section">
+      <div class="cat-group-header">
+        <span class="emoji">${GROUPS[g].emoji}</span>
+        <span class="name">${GROUPS[g].label}</span>
+      </div>
+      <div class="cat-options">
+        ${subs.map(sub => renderCatOption(joinCategory(g, sub), false)).join('')}
+      </div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('newCatGroup').innerHTML = GROUP_KEYS.map(g =>
+    `<option value="${g}">${GROUPS[g].emoji} ${GROUPS[g].label}</option>`
+  ).join('');
+
+  document.getElementById('newCatInput').value = '';
+  document.getElementById('learnRule').checked = true;
+  document.getElementById('catModal').classList.add('visible');
+}
+function renderCatOption(catStr, isSuggested) {
+  const p = parseCategory(catStr);
+  if (!p) return '';
+  const safe = catStr.replace(/'/g, "\\'");
+  return `<div class="cat-option ${isSuggested ? 'suggested' : ''}" onclick="assignCat('${safe}')">
+    <span style="margin-right:4px">${GROUPS[p.group].emoji}</span>${p.sub}
+  </div>`;
+}
+function closeCatModal() {
+  document.getElementById('catModal').classList.remove('visible');
+  _modalContext = null;
+}
+
+function computeSuggestions(desc, userNote) {
+  const u = (desc || '').toUpperCase() + ' ' + (userNote || '').toUpperCase();
+  const tokens = u.split(/[\s\-*\/.,()]+/).filter(t => t.length >= 4 && !/^\d+$/.test(t));
+  const score = {};
+  Object.values(state.months).forEach(m => {
+    m.movements.forEach(mv => {
+      if (!mv.category || isAdjustment(mv.category)) return;
+      const mu = (mv.descriptionRaw || mv.description || '').toUpperCase() + ' ' + (mv.userNote || '').toUpperCase();
+      let hit = 0;
+      tokens.forEach(t => { if (mu.includes(t)) hit++; });
+      if (hit > 0) {
+        score[mv.category] = (score[mv.category] || 0) + hit;
+      }
+    });
+  });
+  return Object.entries(score).sort((a,b) => b[1]-a[1]).slice(0, 4).map(([c]) => c);
+}
+
+function assignCat(cat) {
+  if (!_modalContext) return;
+  const { monthId, movId } = _modalContext;
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  mov.category = cat;
+  delete mov.autoUncertain;
+  if (document.getElementById('learnRule').checked) {
+    const frag = extractMerchantKey(mov.descriptionRaw || mov.description);
+    if (frag) {
+      state.rules[frag] = cat;
+      let applied = 0;
+      Object.values(state.months).forEach(m => {
+        m.movements.forEach(mv => {
+          if (!mv.category && (mv.descriptionRaw || mv.description || '').toUpperCase().includes(frag)) {
+            mv.category = cat;
+            applied++;
+          }
+        });
+      });
+      if (applied > 1) toast(`✓ Regla aplicada a ${applied} movimientos`);
+    }
+  }
+  saveState();
+  closeCatModal();
+  renderAll();
+}
+
+function extractMerchantKey(desc) {
+  const u = (desc || '').toUpperCase().trim();
+  if (u.includes('PAGO PESOS TEF')) return 'PAGO PESOS TEF';
+  if (u.includes('TASA INT')) {
+    const before = u.split(/\s+TASA INT/i)[0];
+    const tokens = before.split(/[\s\-*\/.,()]+/).filter(Boolean);
+    return tokens.slice(0, 3).join(' ');
+  }
+  let cleaned = u.replace(/\s+(SANTIAGO|LAS CONDES|MAIPU|PROVIDENCIA|VITACURA|LAMPA|COYHAIQUE|11001SANTIAG)\b.*$/, '').trim();
+  cleaned = cleaned.replace(/\s+\(.*\)$/, '').trim();
+  const tokens = cleaned.split(/[\s\-*\/.,()]+/).filter(Boolean);
+  if (tokens.length >= 2) return tokens.slice(0, 2).join(' ');
+  return tokens[0] || '';
+}
+
+function createNewGroup() {
+  const emoji = document.getElementById('newGroupEmoji').value.trim() || '🏷️';
+  const name = document.getElementById('newGroupName').value.trim();
+  if (!name) { toast('Ingresa un nombre para el grupo'); return; }
+
+  // Key = nombre en mayúsculas sin espacios ni tildes
+  const key = name.toUpperCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9]/g, '_');
+
+  if (BASE_GROUPS[key] || (state.customGroups && state.customGroups[key])) {
+    toast('Ya existe un grupo con ese nombre');
+    return;
+  }
+
+  if (!state.customGroups) state.customGroups = {};
+  // Asignar color de la paleta según cuántos custom hay
+  const idx = Object.keys(state.customGroups).length % CUSTOM_GROUP_COLORS.length;
+  state.customGroups[key] = {
+    emoji,
+    color: CUSTOM_GROUP_COLORS[idx],
+    label: name
+  };
+  if (!state.categories[key]) state.categories[key] = [];
+
+  saveState();
+
+  // Refrescar el select de grupos y limpiar inputs
+  document.getElementById('newCatGroup').innerHTML = getGroupKeys().map(g =>
+    `<option value="${g}">${GROUPS[g].emoji} ${GROUPS[g].label}</option>`
+  ).join('');
+  document.getElementById('newCatGroup').value = key;
+  document.getElementById('newGroupEmoji').value = '';
+  document.getElementById('newGroupName').value = '';
+  document.getElementById('newCatInput').focus();
+  toast(`✓ Grupo "${name}" creado — ahora agrega una subcategoría`);
+}
+
+function createCatAndAssign() {
+  const group = document.getElementById('newCatGroup').value;
+  const sub = document.getElementById('newCatInput').value.trim();
+  if (!sub) { toast('Ingresa un nombre'); return; }
+  if (!state.categories[group]) state.categories[group] = [];
+  if (!state.categories[group].includes(sub)) {
+    state.categories[group].push(sub);
+    state.categories[group].sort();
+  }
+  assignCat(joinCategory(group, sub));
+}
+
+function editComment(monthId, movId) {
+  const mov = state.months[monthId].movements.find(m => m.id === movId);
+  if (!mov) return;
+  const v = prompt('Comentario para "' + mov.description + '":', mov.comment || '');
+  if (v === null) return;
+  mov.comment = v;
+  saveState();
+  renderMonth();
+}
+
+/* ============================================================
+   SIN CATEGORIZAR
+   ============================================================ */
+function renderUncategorized() {
+  const all = [];
+  Object.values(state.months).forEach(m => {
+    m.movements.filter(mv => !mv.category).forEach(mv => all.push({ month: m, mov: mv }));
+  });
+  const badge = document.getElementById('uncatBadge');
+  if (all.length > 0) {
+    badge.style.display = 'inline-flex';
+    badge.textContent = all.length;
+  } else {
+    badge.style.display = 'none';
+  }
+  document.getElementById('uncatCount').textContent = `${all.length} items`;
+
+  const groups = {};
+  all.forEach(({ month, mov }) => {
+    const k = extractMerchantKey(mov.descriptionRaw || mov.description) || (mov.description || '').slice(0,20);
+    if (!groups[k]) groups[k] = [];
+    groups[k].push({ month, mov });
+  });
+
+  // Inicializar notas de grupo si no existe
+  if (!state.groupNotes) state.groupNotes = {};
+
+  const list = document.getElementById('uncatList');
+  if (all.length === 0) {
+    list.innerHTML = '<div style="color:var(--text-3); padding:30px; text-align:center; font-style:italic">¡Todo categorizado! 🎉</div>';
+    return;
+  }
+
+  list.innerHTML = Object.entries(groups).sort((a,b) => b[1].length - a[1].length).map(([key, items]) => {
+    const total = items.reduce((s,x) => s + x.mov.amount, 0);
+    const groupNote = state.groupNotes[key] || '';
+    const firstMov = items[0];
+
+    // Historial: buscar categorías previas de este comercio en movimientos YA categorizados
+    const history = getCommerceHistory(key);
+
+    return `
+      <div class="card" style="margin-bottom:10px; padding:14px 16px">
+        <!-- Header del grupo -->
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px; gap:12px">
+          <div style="flex:1; min-width:0">
+            <div style="font-weight:500; font-size:14px">${escapeHtml(key)}</div>
+            <div style="color:var(--text-3); font-size:11px; font-family:var(--mono); margin-top:2px">
+              ${items.length} ocurrencia(s) · Total ${fmtCLP(total)}
+            </div>
+            <!-- Nota grupal -->
+            <div style="margin-top:8px; display:flex; align-items:center; gap:6px">
+              <input type="text"
+                class="group-note-input"
+                placeholder="Nota grupal (ej: pagos mensuales de gimnasio)…"
+                value="${escapeHtml(groupNote)}"
+                onchange="saveGroupNote('${escapeHtml(key).replace(/'/g,"\\'")}', this.value)"
+                style="flex:1; font-size:12px; padding:5px 10px; border-radius:6px; background:var(--bg-3); border:1px solid var(--line-2); color:var(--text); font-family:var(--sans)">
+            </div>
+            <!-- Historial de categorías previas -->
+            ${history.length ? `
+            <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px; align-items:center">
+              <span style="font-family:var(--mono); font-size:9px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em">Antes:</span>
+              ${history.map(h => {
+                const p = parseCategory(h.cat);
+                const safe = h.cat.replace(/'/g,"\\'");
+                const grp = p ? GROUPS[p.group] : null;
+                return `<button class="ghost" style="padding:3px 8px; font-size:11px; border-radius:6px; gap:4px"
+                  onclick="applyHistoryCat('${escapeHtml(key).replace(/'/g,"\\'")}','${safe}')"
+                  title="Aplicar a todos · usado ${h.count}x">
+                  ${grp ? grp.emoji : ''}${p ? p.sub : h.cat}
+                  <span style="opacity:0.5; font-size:9px">${h.count}x</span>
+                </button>`;
+              }).join('')}
+            </div>` : ''}
+          </div>
+          <button class="primary" onclick="openCatModal('${firstMov.mov.id}','${firstMov.month.id}')">Categorizar</button>
+        </div>
+
+        <!-- Filas individuales -->
+        <div style="display:flex; flex-direction:column; gap:4px">
+          ${items.map(({ month, mov }) => {
+            const noteKey = `indiv_${escapeHtml(key).replace(/'/g,"\\'")}`;
+            const indivNote = mov.userNote || '';
+            const groupNoteCombined = groupNote ? `[${escapeHtml(groupNote)}]` : '';
+            return `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--bg-3); border-radius:6px; font-size:12px; gap:8px">
+              <div style="min-width:0; flex:1">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+                  <span style="color:var(--text-3); font-family:var(--mono); white-space:nowrap">${month.label} ${fmtDate(mov.date)}</span>
+                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${escapeHtml(mov.description)}</span>
+                  ${mov.userNote ? `<em style="color:var(--accent); font-size:11px">(${escapeHtml(mov.userNote)})</em>` : ''}
+                </div>
+                ${groupNote ? `<div style="font-size:10px; color:var(--text-3); margin-top:2px; font-style:italic">📌 ${escapeHtml(groupNote)}</div>` : ''}
+              </div>
+              <div style="display:flex; align-items:center; gap:6px; flex-shrink:0">
+                <div style="font-family:var(--mono)">${fmtCLP(mov.amount)}</div>
+                <button class="ghost icon-btn" title="Nota individual" style="width:24px;height:22px;padding:0;font-size:13px"
+                  onclick="editIndivNote('${month.id}','${mov.id}')">
+                  ${mov.comment ? '📝' : '✎'}
+                </button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function getCommerceHistory(key) {
+  // Buscar en movimientos categorizados cuántas veces se usó cada categoría para este comercio
+  const tally = {};
+  Object.values(state.months).forEach(m => {
+    m.movements.forEach(mv => {
+      if (!mv.category || isAdjustment(mv.category)) return;
+      const k = extractMerchantKey(mv.descriptionRaw || mv.description);
+      if (k === key) {
+        tally[mv.category] = (tally[mv.category] || 0) + 1;
+      }
+    });
+  });
+  return Object.entries(tally).sort((a,b) => b[1]-a[1]).slice(0,3).map(([cat,count]) => ({ cat, count }));
+}
+
+function saveGroupNote(key, value) {
+  if (!state.groupNotes) state.groupNotes = {};
+  state.groupNotes[key] = value.trim();
+  saveState();
+  // Actualizar nota en fila sin re-renderizar todo
+  renderUncategorized();
+}
+
+function applyHistoryCat(key, cat) {
+  // Aplicar categoría a TODOS los movimientos sin categorizar de este grupo
+  let count = 0;
+  Object.values(state.months).forEach(m => {
+    m.movements.forEach(mv => {
+      if (mv.category) return;
+      const k = extractMerchantKey(mv.descriptionRaw || mv.description);
+      if (k === key) {
+        mv.category = cat;
+        count++;
+      }
+    });
+  });
+  // Guardar regla
+  if (!state.rules) state.rules = {};
+  state.rules[key] = cat;
+  saveState();
+  renderAll();
+  toast(`✓ Aplicado a ${count} movimiento(s)`);
+}
+
+function editIndivNote(monthId, movId) {
+  // Reutilizar el modal de comentario existente
+  editComment(monthId, movId);
+}
+
+/* ============================================================
+   TENDENCIAS
+   ============================================================ */
+function renderTrends() {
+  const months = sortedMonths();
+  if (!months.length) return;
+
+  const totals = months.map(m => ({
+    label: m.label,
+    total: m.movements.filter(mv => !isAdjustment(mv.category)).reduce((s,mv) => s + mv.amount, 0),
+    bill: m.billAmount
+  }));
+
+  const textColor = getComputedStyle(document.body).getPropertyValue('--text-2').trim();
+  const lineColor = getComputedStyle(document.body).getPropertyValue('--line').trim();
+  const accent = getComputedStyle(document.body).getPropertyValue('--accent').trim();
+  const blue = getComputedStyle(document.body).getPropertyValue('--blue').trim();
+
+  const ctx = document.getElementById('trendChart');
+  if (trendChartInst) trendChartInst.destroy();
+  trendChartInst = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: totals.map(t => t.label),
+      datasets: [
+        { label: 'Total gastos', data: totals.map(t => t.total), borderColor: accent, backgroundColor: accent+'22', fill: true, tension: 0.35, pointRadius: 5, pointBackgroundColor: accent, borderWidth: 2.5 },
+        { label: 'Monto facturado (banco)', data: totals.map(t => t.bill), borderColor: blue, borderDash: [4,4], fill: false, tension: 0.35, pointRadius: 3, borderWidth: 1.5 }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: textColor, font: { size: 11 } } },
+        tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtCLP(ctx.parsed.y)}` } }
+      },
+      scales: {
+        x: { ticks: { color: textColor }, grid: { color: lineColor } },
+        y: { ticks: { color: textColor, callback: v => fmtCLPshort(v) }, grid: { color: lineColor } }
+      }
+    }
+  });
+
+  // Stacked por GRUPO
+  const datasetsCat = GROUP_KEYS.filter(g => g !== 'AJUSTES').map(g => ({
+    label: GROUPS[g].emoji + ' ' + GROUPS[g].label,
+    data: months.map(m => m.movements.filter(mv => groupOf(mv.category) === g).reduce((s,mv) => s + mv.amount, 0)),
+    backgroundColor: getComputedStyle(document.body).getPropertyValue('--g-' + g.toLowerCase()).trim(),
+    borderWidth: 0
+  })).filter(d => d.data.some(v => v > 0));
+
+  const ctx2 = document.getElementById('trendCatChart');
+  if (trendCatChartInst) trendCatChartInst.destroy();
+  trendCatChartInst = new Chart(ctx2, {
+    type: 'bar',
+    data: { labels: months.map(m => m.label), datasets: datasetsCat },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom', labels: { color: textColor, font: { size: 10 }, boxWidth: 10, boxHeight: 10 } },
+        tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtCLP(ctx.parsed.y)}` } }
+      },
+      scales: {
+        x: { stacked: true, ticks: { color: textColor }, grid: { display: false } },
+        y: { stacked: true, ticks: { color: textColor, callback: v => fmtCLPshort(v) }, grid: { color: lineColor } }
+      }
+    }
+  });
+
+  // Por persona
+  const personColors = ['#d4a574','#7b9dd4','#6ec79a','#b08bd4','#e87766','#7ac4be'];
+  const datasetsPerson = state.persons.map((p, i) => ({
+    label: p,
+    data: months.map(m => {
+      let s = 0;
+      m.movements.forEach(mv => {
+        if (isAdjustment(mv.category)) return;
+        if (mv.personSplit && mv.personSplit[p]) s += mv.amount * (mv.personSplit[p]/100);
+        else if (!mv.personSplit && mv.person === p) s += mv.amount;
+      });
+      return s;
+    }),
+    backgroundColor: personColors[i % personColors.length]
+  }));
+
+  const ctx3 = document.getElementById('trendPersonChart');
+  if (trendPersonChartInst) trendPersonChartInst.destroy();
+  trendPersonChartInst = new Chart(ctx3, {
+    type: 'bar',
+    data: { labels: months.map(m => m.label), datasets: datasetsPerson },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom', labels: { color: textColor, font: { size: 10 } } },
+        tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtCLP(ctx.parsed.y)}` } }
+      },
+      scales: {
+        x: { stacked: true, ticks: { color: textColor }, grid: { display: false } },
+        y: { stacked: true, ticks: { color: textColor, callback: v => fmtCLPshort(v) }, grid: { color: lineColor } }
+      }
+    }
+  });
+
+  renderCompareTable(months);
+}
+
+function renderCompareTable(months) {
+  const thead = document.querySelector('#compareTable thead');
+  const tbody = document.querySelector('#compareTable tbody');
+  thead.innerHTML = `<tr>
+    <th>Grupo</th>
+    ${months.map(m => `<th class="amount">${m.label}</th>`).join('')}
+    <th class="amount">Total</th>
+    <th class="amount">Promedio</th>
+  </tr>`;
+
+  const totalsRow = months.map(m => m.movements.filter(mv => !isAdjustment(mv.category)).reduce((s,mv)=>s+mv.amount,0));
+  const grandTotal = totalsRow.reduce((s,v)=>s+v,0);
+
+  const groupsList = GROUP_KEYS.filter(g => g !== 'AJUSTES');
+  // Ordenar grupos por total acumulado
+  const groupTotals = groupsList.map(g => ({
+    g,
+    total: months.reduce((s,m) => s + m.movements.filter(mv => groupOf(mv.category) === g).reduce((s,mv)=>s+mv.amount,0), 0)
+  })).sort((a,b) => b.total - a.total).map(x => x.g);
+
+  const rows = groupTotals.map(g => {
+    const monthVals = months.map(m => m.movements.filter(mv => groupOf(mv.category) === g).reduce((s,mv)=>s+mv.amount,0));
+    const total = monthVals.reduce((s,v)=>s+v,0);
+    if (total === 0) return null;
+    const avg = total / months.length;
+    return `<tr>
+      <td><span class="cat-pill" style="border-color:${groupColor(g)}40">
+        <span class="group-emoji-bg" style="background:${groupColor(g)}">${GROUPS[g].emoji}</span>
+        <span class="sub-name">${GROUPS[g].label}</span>
+      </span></td>
+      ${monthVals.map(v => `<td class="amount" style="color:${v > avg*1.5 ? 'var(--red)' : v < avg*0.5 ? 'var(--green)' : 'var(--text)'}">${v > 0 ? fmtCLP(v) : '—'}</td>`).join('')}
+      <td class="amount" style="font-weight:600">${fmtCLP(total)}</td>
+      <td class="amount" style="color:var(--text-2)">${fmtCLP(avg)}</td>
+    </tr>`;
+  }).filter(Boolean);
+
+  const totalAvg = grandTotal / months.length;
+  rows.push(`<tr style="border-top:2px solid var(--accent); background:var(--bg-3)">
+    <td style="font-weight:600; font-family:var(--serif); font-size:14px">TOTAL</td>
+    ${totalsRow.map(v => `<td class="amount" style="font-weight:600">${fmtCLP(v)}</td>`).join('')}
+    <td class="amount" style="font-weight:700; color:var(--accent)">${fmtCLP(grandTotal)}</td>
+    <td class="amount" style="font-weight:600; color:var(--accent)">${fmtCLP(totalAvg)}</td>
+  </tr>`);
+
+  tbody.innerHTML = rows.join('');
+}
+
+/* ============================================================
+   AHORRO
+   ============================================================ */
+let savingsTypeChartInst, savingsProjectionChartInst;
+
+function renderSavings() {
+  const s = state.savings || { plan: {}, goals: [] };
+
+  // Toolbar — año del plan (simplificado)
+  const planYear = s.plan.year || new Date().getFullYear();
+  document.getElementById('savPlanYear').value = planYear;
+  document.getElementById('savUsdRate').value = s.plan.usdRate || '';
+
+  const goals = s.goals || [];
+  const activeGoals = goals.filter(g => g.active);
+  const totalCurrent = goals.reduce((s, g) => s + goalEffectiveCurrent(g), 0);
+  const totalMonthly = activeGoals.reduce((s, g) => s + (g.monthly || 0), 0);
+  const totalTarget = goals.reduce((s, g) => s + (g.target || 0), 0);
+  const totalPending = activeGoals.reduce((s, g) => s + Math.max(0, (g.target || 0) - goalEffectiveCurrent(g)), 0);
+  const overallPct = totalTarget > 0 ? (totalCurrent / totalTarget * 100) : 0;
+  const monthsToComplete = totalMonthly > 0 ? Math.ceil(totalPending / totalMonthly) : null;
+
+  const kpis = [
+    { label: 'Total ahorrado', value: totalCurrent, sub: `${activeGoals.length} metas activas`, isCurrency: true, featured: true },
+    { label: 'Aporte mensual', value: totalMonthly, sub: 'programado', isCurrency: true },
+    { label: 'Meta total', value: totalTarget, sub: 'objetivo', isCurrency: true },
+    { label: 'Avance', value: overallPct.toFixed(1) + '%', sub: 'del objetivo', isText: true, accent: true },
+    { label: 'Falta', value: totalPending, sub: 'por reunir', isCurrency: true, warn: totalPending > 0 },
+    { label: 'Meses para llegar', value: monthsToComplete !== null ? monthsToComplete : '—', sub: monthsToComplete ? 'manteniendo aporte' : 'sin aporte mensual', isText: true }
+  ];
+  if (s.plan.usdRate) {
+    kpis.push({ label: 'En USD', value: 'US$' + Math.round(totalCurrent / s.plan.usdRate).toLocaleString('es-CL'), sub: `tasa ${s.plan.usdRate}`, isText: true });
+  }
+
+  document.getElementById('savingsKpis').innerHTML = kpis.map(k => {
+    let val;
+    if (k.isText) val = k.value;
+    else if (k.isCurrency) val = `<span class="currency">$</span>${Math.round(k.value).toLocaleString('es-CL')}`;
+    else val = k.value;
+    let valColor = '';
+    if (k.warn && (typeof k.value === 'number' ? k.value > 0 : true)) valColor = 'color:var(--yellow)';
+    else if (k.accent) valColor = 'color:var(--accent)';
+    return `<div class="kpi ${k.featured ? 'featured' : ''}">
+      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-value" style="${valColor}">${val}</div>
+      ${k.sub ? `<div class="kpi-delta">${k.sub}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  const completed = goals.filter(g => (g.current || 0) >= (g.target || 0) && (g.target || 0) > 0).length;
+  document.getElementById('savingsGoalsSub').textContent = `${activeGoals.length} activas · ${completed} completadas`;
+
+  renderSavingsGoalsList(goals);
+  renderPaymentCalendar(goals, planYear);
+  renderSavingsProjection(goals, s.plan);
+}
+
+function renderSavingsGoalsList(goals) {
+  const container = document.getElementById('savingsGoalsList');
+  if (!goals.length) {
+    container.innerHTML = '<div class="empty-state" style="padding:50px 30px; grid-column:1/-1"><p>Sin metas todavía. Crea tu primera meta para empezar a planificar.</p><button class="primary" onclick="openSavingsGoalModal()">Crear meta</button></div>';
+    return;
+  }
+  const sorted = [...goals].sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    const pa = (a.target > 0) ? (a.current/a.target) : 0;
+    const pb = (b.target > 0) ? (b.current/b.target) : 0;
+    return pb - pa;
+  });
+
+  container.innerHTML = sorted.map(g => {
+    const current = goalEffectiveCurrent(g);
+    const base = g.current || 0;
+    const paid = current - base;
+    const target = g.target || 0;
+    const monthly = g.monthly || 0;
+    const pct = target > 0 ? Math.min(100, (current / target * 100)) : 0;
+    const isComplete = target > 0 && current >= target;
+    const remaining = Math.max(0, target - current);
+    const monthsLeft = monthly > 0 ? Math.ceil(remaining / monthly) : null;
+    const instColor = `var(--inst-${g.instrument || 'OTROS'})`;
+    let cls = 'goal-mini';
+    if (isComplete) cls += ' completed';
+    if (!g.active) cls += ' inactive';
+
+    const paidBadge = paid > 0
+      ? `<span style="font-size:9px; color:var(--green); margin-left:4px">+${fmtCLPshort(paid)}</span>`
+      : '';
+
+    return `<div class="${cls}" style="--inst-color:${instColor}" onclick="openSavingsGoalModal('${g.id}')" title="Editar">
+      <div class="goal-mini-header">
+        <div class="goal-mini-name">${escapeHtml(g.name)}</div>
+        <div class="goal-mini-pct" style="color:${isComplete ? 'var(--green)' : instColor}">${isComplete ? '✓' : pct.toFixed(0) + '%'}</div>
+      </div>
+      <div class="goal-mini-amounts">
+        <div class="goal-mini-current"><span style="font-size:11px; color:var(--text-3)">$</span>${Math.round(current).toLocaleString('es-CL')}${paidBadge}</div>
+        <div class="goal-mini-target">meta $${Math.round(target).toLocaleString('es-CL')}</div>
+      </div>
+      <div class="goal-mini-bar">
+        <div class="goal-mini-bar-inner" style="width:${pct}%; background:${isComplete ? 'var(--green)' : instColor}"></div>
+      </div>
+      <div class="goal-mini-footer">
+        <span>${INSTRUMENT_LABELS[g.instrument] || g.instrument || 'Otros'} · ${escapeHtml(g.owner || 'SEBA')}</span>
+        <span>${remaining > 0 ? `falta $${Math.round(remaining).toLocaleString('es-CL')}` : ''}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+/* ============================================================
+   CALENDARIO DE PAGOS MENSUALES
+   ============================================================ */
+function renderPaymentCalendar(goals, year) {
+  const table = document.getElementById('payCalendarTable');
+  const sub = document.getElementById('payCalendarSub');
+  if (!table) return;
+
+  // Solo metas con aporte mensual > 0 y activas
+  const payGoals = goals.filter(g => g.active && (g.monthly || 0) > 0);
+  if (!payGoals.length) {
+    table.innerHTML = '<tr><td style="padding:20px; color:var(--text-3); text-align:center">Sin metas con aporte mensual activo</td></tr>';
+    return;
+  }
+
+  if (!state.savings.payments) state.savings.payments = {};
+
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth(); // 0-based
+
+  const totalPaidMonths = payGoals.reduce((s, g) => {
+    const gPayments = state.savings.payments[g.id] || {};
+    return s + Object.values(gPayments).filter(v => v === 'paid').length;
+  }, 0);
+  const totalExpected = payGoals.reduce((s, g) => {
+    const gPayments = state.savings.payments[g.id] || {};
+    let exp = 0;
+    for (let m = 0; m < 12; m++) {
+      const key = `${year}-${String(m+1).padStart(2,'0')}`;
+      if (year < currentYear || (year === currentYear && m <= currentMonth)) exp++;
+    }
+    return s + exp;
+  }, 0);
+  sub.textContent = `${year} · ${totalPaidMonths} de ${totalExpected} aportes pagados`;
+
+  // Encabezado meses
+  const monthLabels = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+  const thead = `<thead><tr>
+    <th class="goal-name-col">Meta</th>
+    ${monthLabels.map(m => `<th>${m}</th>`).join('')}
+    <th style="text-align:right; padding-right:10px">Pagado</th>
+  </tr></thead>`;
+
+  // Filas por meta
+  const rows = payGoals.map(g => {
+    const instColor = `var(--inst-${g.instrument || 'OTROS'})`;
+    const gPayments = state.savings.payments[g.id] || {};
+    let paidTotal = 0;
+    const cells = monthLabels.map((_, mi) => {
+      const key = `${year}-${String(mi+1).padStart(2,'0')}`;
+      const isFuture = year > currentYear || (year === currentYear && mi > currentMonth);
+      const status = gPayments[key] || (isFuture ? 'future' : 'pending');
+      if (status === 'paid') paidTotal += g.monthly || 0;
+      const icons = { paid: '✓', pending: '○', skipped: '—', future: '·' };
+      const label = icons[status] || '○';
+      const clickable = !isFuture;
+      return `<td><div class="pay-cell ${status}" ${clickable ? `onclick="cyclePayment('${g.id}','${key}')"` : ''} title="${isFuture ? 'Mes futuro' : key}">${label}</div></td>`;
+    }).join('');
+    return `<tr>
+      <td class="goal-name-col" style="color:${instColor}">${escapeHtml(g.name)}</td>
+      ${cells}
+      <td class="pay-goal-sum" style="text-align:right; padding-right:10px">${paidTotal > 0 ? fmtCLP(paidTotal) : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  // Fila de totales por mes
+  const totalRow = `<tr style="border-top:2px solid var(--line)">
+    <td class="goal-name-col" style="color:var(--text-3); font-size:9.5px">TOTAL MES</td>
+    ${monthLabels.map((_, mi) => {
+      const key = `${year}-${String(mi+1).padStart(2,'0')}`;
+      const isFuture = year > currentYear || (year === currentYear && mi > currentMonth);
+      const monthTotal = payGoals.reduce((s, g) => {
+        const status = (state.savings.payments[g.id] || {})[key];
+        return s + (status === 'paid' ? (g.monthly || 0) : 0);
+      }, 0);
+      return `<td class="pay-month-sum" style="color:${isFuture ? 'var(--text-3)' : monthTotal > 0 ? 'var(--green)' : 'var(--text-3)'}">${monthTotal > 0 ? fmtCLPshort(monthTotal) : '·'}</td>`;
+    }).join('')}
+    <td></td>
+  </tr>`;
+
+  table.innerHTML = thead + `<tbody>${rows}${totalRow}</tbody>`;
+}
+
+function cyclePayment(goalId, monthKey) {
+  if (!state.savings.payments) state.savings.payments = {};
+  if (!state.savings.payments[goalId]) state.savings.payments[goalId] = {};
+  const current = state.savings.payments[goalId][monthKey] || 'pending';
+  // ciclo: pending → paid → skipped → pending
+  const next = { pending: 'paid', paid: 'skipped', skipped: 'pending' };
+  state.savings.payments[goalId][monthKey] = next[current] || 'paid';
+  saveState();
+  // Re-render completo para que las cards reflejen el nuevo acumulado
+  renderSavings();
+}
+
+/**
+ * Calcula el saldo efectivo de una meta = saldo base + aportes pagados en el calendario.
+ * NO modifica g.current — ese es el saldo anterior inmutable.
+ */
+function goalEffectiveCurrent(g) {
+  const base = g.current || 0;
+  const payments = (state.savings.payments || {})[g.id] || {};
+  const paid = Object.values(payments).filter(v => v === 'paid').length;
+  return base + paid * (g.monthly || 0);
+}
+
+function updatePlanYear() {
+  const y = parseInt(document.getElementById('savPlanYear').value);
+  if (!y || isNaN(y)) return;
+  if (!state.savings.plan) state.savings.plan = {};
+  state.savings.plan.year = y;
+  saveState();
+  renderPaymentCalendar(state.savings.goals || [], y);
+  document.getElementById('payCalendarSub').textContent = `${y} · ...`;
+}
+
+function renderSavingsTypeChart(goals) {
+  // Agregar por instrumento (saldo actual)
+  const agg = {};
+  goals.forEach(g => {
+    const inst = g.instrument || 'OTROS';
+    agg[inst] = (agg[inst] || 0) + (g.current || 0);
+  });
+  const data = Object.entries(agg).filter(([_, v]) => v > 0).sort((a,b) => b[1]-a[1]);
+  const total = data.reduce((s, [_, v]) => s + v, 0);
+
+  const ctx = document.getElementById('savingsTypeChart');
+  if (savingsTypeChartInst) savingsTypeChartInst.destroy();
+
+  if (!data.length) {
+    ctx.getContext('2d').clearRect(0,0,ctx.width,ctx.height);
+    document.getElementById('savingsTypeLegend').innerHTML = '<div style="color:var(--text-3); padding:20px; text-align:center">Sin datos</div>';
+    return;
+  }
+
+  const colors = data.map(([inst]) => getComputedStyle(document.body).getPropertyValue('--inst-' + inst).trim() || '#888');
+
+  savingsTypeChartInst = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: data.map(([inst]) => INSTRUMENT_LABELS[inst] || inst),
+      datasets: [{
+        data: data.map(([_, v]) => v),
+        backgroundColor: colors,
+        borderColor: getComputedStyle(document.body).getPropertyValue('--bg-2').trim(),
+        borderWidth: 2
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '65%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => `${fmtCLP(ctx.parsed)} (${(ctx.parsed/total*100).toFixed(1)}%)`
+          }
+        }
+      }
+    }
+  });
+
+  const legend = document.getElementById('savingsTypeLegend');
+  legend.innerHTML = data.map(([inst, val], i) => `
+    <div class="legend-item">
+      <div class="legend-item-left">
+        <div class="dot" style="background:${colors[i]}"></div>
+        <div class="legend-item-name">${INSTRUMENT_LABELS[inst] || inst}</div>
+      </div>
+      <div class="legend-item-amount">${fmtCLP(val)} <span style="color:var(--text-3)">${(val/total*100).toFixed(0)}%</span></div>
+    </div>
+  `).join('');
+}
+
+function renderSavingsProjection(goals, plan) {
+  const ctx = document.getElementById('savingsProjectionChart');
+  if (savingsProjectionChartInst) savingsProjectionChartInst.destroy();
+
+  // Determinar rango temporal: desde startDate hasta endDate, o si no hay, 12 meses desde hoy
+  const today = new Date();
+  let start, end;
+  if (plan.startDate) start = new Date(plan.startDate);
+  else { start = new Date(today.getFullYear(), today.getMonth(), 1); }
+  if (plan.endDate) end = new Date(plan.endDate);
+  else { end = new Date(start.getFullYear(), start.getMonth() + 12, 1); }
+
+  // Construir labels mes a mes
+  const labels = [];
+  const months = [];
+  let cur = new Date(start.getFullYear(), start.getMonth(), 1);
+  while (cur <= end) {
+    labels.push(MONTH_NAMES[cur.getMonth()] + ' ' + String(cur.getFullYear()).slice(2));
+    months.push(new Date(cur));
+    cur.setMonth(cur.getMonth() + 1);
+    if (months.length > 60) break; // safety
+  }
+
+  // Datos: para cada meta activa, calcular saldo proyectado mes a mes
+  const activeGoals = goals.filter(g => g.active);
+  const datasets = [];
+
+  // Acumulado (todas las metas sumadas)
+  const totalCurrent = goals.reduce((s, g) => s + (g.current || 0), 0);
+  const totalMonthly = activeGoals.reduce((s, g) => s + (g.monthly || 0), 0);
+  const totalTarget = goals.reduce((s, g) => s + (g.target || 0), 0);
+
+  const accumulated = months.map((_, i) => {
+    // En el mes i, el saldo proyectado es totalCurrent + totalMonthly * i
+    // pero capeado al target
+    const projected = totalCurrent + totalMonthly * i;
+    return Math.min(projected, totalTarget);
+  });
+
+  const accent = getComputedStyle(document.body).getPropertyValue('--accent').trim();
+  const green = getComputedStyle(document.body).getPropertyValue('--green').trim();
+  const blue = getComputedStyle(document.body).getPropertyValue('--blue').trim();
+  const textColor = getComputedStyle(document.body).getPropertyValue('--text-2').trim();
+  const lineColor = getComputedStyle(document.body).getPropertyValue('--line').trim();
+
+  datasets.push({
+    label: 'Saldo proyectado',
+    data: accumulated,
+    borderColor: accent,
+    backgroundColor: accent + '22',
+    fill: true,
+    tension: 0.25,
+    pointRadius: 3,
+    pointHoverRadius: 6,
+    borderWidth: 2.5
+  });
+
+  // Línea horizontal: meta total
+  datasets.push({
+    label: 'Meta total',
+    data: months.map(() => totalTarget),
+    borderColor: green,
+    borderDash: [6, 4],
+    fill: false,
+    pointRadius: 0,
+    borderWidth: 1.5
+  });
+
+  // Línea horizontal: saldo actual
+  datasets.push({
+    label: 'Saldo actual',
+    data: months.map(() => totalCurrent),
+    borderColor: blue,
+    borderDash: [2, 4],
+    fill: false,
+    pointRadius: 0,
+    borderWidth: 1
+  });
+
+  savingsProjectionChartInst = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: textColor, font: { size: 11 } } },
+        tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtCLP(ctx.parsed.y)}` } }
+      },
+      scales: {
+        x: { ticks: { color: textColor, font: { family: 'JetBrains Mono', size: 10 } }, grid: { color: lineColor } },
+        y: { ticks: { color: textColor, callback: v => fmtCLPshort(v) }, grid: { color: lineColor } }
+      }
+    }
+  });
+
+  // Subtítulo: cuándo llegamos a la meta
+  let subText = '';
+  if (totalMonthly > 0 && totalCurrent < totalTarget) {
+    const monthsLeft = Math.ceil((totalTarget - totalCurrent) / totalMonthly);
+    if (monthsLeft <= months.length) {
+      const target = new Date(start.getFullYear(), start.getMonth() + monthsLeft, 1);
+      subText = `Meta alcanzable en ${monthsLeft} mes${monthsLeft !== 1 ? 'es' : ''} (${MONTH_NAMES[target.getMonth()]} ${target.getFullYear()})`;
+    } else {
+      subText = `Faltan ${monthsLeft} meses al ritmo actual`;
+    }
+  } else if (totalCurrent >= totalTarget && totalTarget > 0) {
+    subText = '✓ Meta alcanzada';
+  } else {
+    subText = 'Saldo acumulado mes a mes';
+  }
+  document.getElementById('savingsProjectionSub').textContent = subText;
+}
+
+function updatePlanDates() { /* deprecated — replaced by updatePlanYear */ }
+function updateUsdRate() {
+  if (!state.savings) state.savings = { plan: {}, goals: [] };
+  const v = parseFloat(document.getElementById('savUsdRate').value);
+  state.savings.plan.usdRate = isNaN(v) ? null : v;
+  saveState();
+  renderSavings();
+}
+
+/* Goal modal */
+let _editingGoalId = null;
+function openSavingsGoalModal(goalId) {
+  _editingGoalId = goalId || null;
+  // Llenar select de owner con personas actuales + opcion FAMILIA
+  const ownerSel = document.getElementById('goalOwner');
+  ownerSel.innerHTML = state.persons.map(p => `<option value="${p}">${p}</option>`).join('') +
+    '<option value="FAMILIA">FAMILIA</option>';
+
+  if (goalId) {
+    const g = (state.savings.goals || []).find(x => x.id === goalId);
+    if (!g) return;
+    document.getElementById('savingsGoalModalTitle').textContent = 'Editar meta';
+    document.getElementById('goalName').value = g.name || '';
+    document.getElementById('goalOwner').value = g.owner || 'SEBA';
+    document.getElementById('goalInstrument').value = g.instrument || 'LIQUIDO';
+    document.getElementById('goalCurrent').value = g.current || 0;
+    document.getElementById('goalMonthly').value = g.monthly || 0;
+    document.getElementById('goalTarget').value = g.target || 0;
+    document.getElementById('goalActive').checked = g.active !== false;
+    document.getElementById('goalDeleteBtn').style.display = 'inline-flex';
+  } else {
+    document.getElementById('savingsGoalModalTitle').textContent = 'Nueva meta de ahorro';
+    document.getElementById('goalName').value = '';
+    document.getElementById('goalOwner').value = state.persons[0] || 'SEBA';
+    document.getElementById('goalInstrument').value = 'LIQUIDO';
+    document.getElementById('goalCurrent').value = '';
+    document.getElementById('goalMonthly').value = '';
+    document.getElementById('goalTarget').value = '';
+    document.getElementById('goalActive').checked = true;
+    document.getElementById('goalDeleteBtn').style.display = 'none';
+  }
+  document.getElementById('savingsGoalModal').classList.add('visible');
+}
+
+function saveSavingsGoal() {
+  const name = document.getElementById('goalName').value.trim();
+  if (!name) { toast('Falta el nombre'); return; }
+  const goal = {
+    name,
+    owner: document.getElementById('goalOwner').value,
+    instrument: document.getElementById('goalInstrument').value,
+    current: parseFloat(document.getElementById('goalCurrent').value) || 0,
+    monthly: parseFloat(document.getElementById('goalMonthly').value) || 0,
+    target: parseFloat(document.getElementById('goalTarget').value) || 0,
+    active: document.getElementById('goalActive').checked
+  };
+
+  if (!state.savings) state.savings = { plan: {}, goals: [] };
+  if (!state.savings.goals) state.savings.goals = [];
+
+  if (_editingGoalId) {
+    const idx = state.savings.goals.findIndex(g => g.id === _editingGoalId);
+    if (idx !== -1) {
+      state.savings.goals[idx] = { ...state.savings.goals[idx], ...goal };
+    }
+  } else {
+    goal.id = 'g_' + Math.random().toString(36).slice(2, 10);
+    goal.createdAt = new Date().toISOString();
+    state.savings.goals.push(goal);
+  }
+  saveState();
+  closeModal('savingsGoalModal');
+  renderSavings();
+  _editingGoalId = null;
+}
+
+function deleteSavingsGoal() {
+  if (!_editingGoalId) return;
+  if (!confirm('¿Eliminar esta meta?')) return;
+  state.savings.goals = (state.savings.goals || []).filter(g => g.id !== _editingGoalId);
+  saveState();
+  closeModal('savingsGoalModal');
+  renderSavings();
+  _editingGoalId = null;
+}
+
+/* ============================================================
+   SETTINGS
+   ============================================================ */
+function openSettings() {
+  document.getElementById('settingsModal').classList.add('visible');
+  renderPersonsEditor();
+  const pCount = state.personRules ? Object.keys(state.personRules).length : 0;
+  document.getElementById('rulesCount').textContent = `${Object.keys(state.rules).length} reglas de categoría · ${pCount} reglas de split`;
+  const totalSubs = Object.values(state.categories).reduce((s,arr) => s + arr.length, 0);
+  document.getElementById('catsCount').textContent = `${GROUP_KEYS.length} grupos · ${totalSubs} subcategorías`;
+  document.getElementById('baseSalaryInput').value = state.baseSalary || '';
+}
+function saveBaseSalary() {
+  const v = parseInt(document.getElementById('baseSalaryInput').value);
+  state.baseSalary = isNaN(v) ? null : v;
+  saveState();
+  renderMonth();
+}
+function closeSettings() {
+  document.getElementById('settingsModal').classList.remove('visible');
+  populatePersonFilter();
+  renderAll();
+}
+function closeModal(id) { document.getElementById(id).classList.remove('visible'); }
+
+function renderPersonsEditor() {
+  const ed = document.getElementById('personsEditor');
+  ed.innerHTML = state.persons.map((p, i) => `
+    <div class="person-row">
+      <input type="text" value="${p}" data-idx="${i}" onchange="renamePerson(${i}, this.value)">
+      ${state.persons.length > 1 ? `<button class="ghost icon-btn" style="padding:0; width:auto; height:auto; border:none; color:var(--red)" onclick="removePerson(${i})">×</button>` : ''}
+    </div>
+  `).join('');
+}
+function addPerson() {
+  state.persons.push('NUEVA');
+  saveState();
+  renderPersonsEditor();
+}
+function renamePerson(idx, newName) {
+  newName = newName.trim().toUpperCase().slice(0, 12);
+  if (!newName) return;
+  const old = state.persons[idx];
+  if (old === newName) return;
+  state.persons[idx] = newName;
+  Object.values(state.months).forEach(m => m.movements.forEach(mv => {
+    if (mv.person === old) mv.person = newName;
+    if (mv.personSplit && mv.personSplit[old] !== undefined) {
+      mv.personSplit[newName] = mv.personSplit[old];
+      delete mv.personSplit[old];
+    }
+  }));
+  saveState();
+  renderPersonsEditor();
+}
+function removePerson(idx) {
+  if (state.persons.length <= 1) { toast('Debe quedar al menos una'); return; }
+  if (!confirm('¿Eliminar persona? Los movimientos asignados pasarán a la primera.')) return;
+  const removed = state.persons.splice(idx, 1)[0];
+  const fallback = state.persons[0];
+  Object.values(state.months).forEach(m => m.movements.forEach(mv => {
+    if (mv.person === removed) mv.person = fallback;
+    if (mv.personSplit && mv.personSplit[removed]) {
+      delete mv.personSplit[removed];
+      if (!Object.keys(mv.personSplit).length) mv.personSplit = null;
+    }
+  }));
+  saveState();
+  renderPersonsEditor();
+}
+
+function viewRules() {
+  const list = document.getElementById('rulesList');
+  const entries = Object.entries(state.rules).sort();
+  list.innerHTML = entries.length ? entries.map(([frag, cat]) => {
+    const p = parseCategory(cat);
+    return `<div style="display:flex; gap:8px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); font-size:12px">
+      <code style="background:var(--bg-3); padding:3px 8px; border-radius:5px; font-family:var(--mono); flex:1; overflow:hidden; text-overflow:ellipsis">${escapeHtml(frag)}</code>
+      <span style="color:var(--text-3)">→</span>
+      ${p ? `<span class="cat-pill" style="border-color:${groupColor(p.group)}40">
+        <span class="group-emoji-bg" style="background:${groupColor(p.group)}">${GROUPS[p.group].emoji}</span>
+        <span class="sub-name">${p.sub}</span>
+      </span>` : `<span>${escapeHtml(cat)}</span>`}
+      <button class="ghost icon-btn" style="border:none; color:var(--red)" onclick="deleteRule('${frag.replace(/'/g,"\\'")}')">×</button>
+    </div>`;
+  }).join('') : '<div style="color:var(--text-3); padding:20px; text-align:center">Sin reglas aún</div>';
+  document.getElementById('rulesModal').querySelector('h3').textContent = 'Reglas de categoría';
+  document.getElementById('rulesModal').querySelector('.modal-desc').textContent = 'Cada vez que categorizas un comercio, la app recuerda la regla.';
+  document.getElementById('rulesModal').classList.add('visible');
+}
+function deleteRule(frag) {
+  delete state.rules[frag];
+  saveState();
+  viewRules();
+}
+function resetRules() {
+  if (!confirm('¿Borrar TODAS las reglas (categoría y split)?')) return;
+  state.rules = {};
+  state.personRules = {};
+  saveState();
+  toast('Reglas borradas');
+  closeSettings();
+}
+
+function viewPersonRules() {
+  const list = document.getElementById('rulesList');
+  const entries = Object.entries(state.personRules || {}).sort();
+  list.innerHTML = entries.length ? entries.map(([frag, rule]) => {
+    let display;
+    if (rule.split) {
+      display = Object.entries(rule.split).map(([p, v]) =>
+        `<span class="person-chip split" style="cursor:default">${p} ${v}%</span>`
+      ).join(' ');
+    } else {
+      display = `<span class="person-chip active" style="cursor:default">${rule.person}</span>`;
+    }
+    return `<div style="display:flex; gap:8px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); font-size:12px; flex-wrap:wrap">
+      <code style="background:var(--bg-3); padding:3px 8px; border-radius:5px; font-family:var(--mono); flex:1; min-width:140px; overflow:hidden; text-overflow:ellipsis">${escapeHtml(frag)}</code>
+      <span style="color:var(--text-3)">→</span>
+      <div style="display:flex; gap:4px; flex-wrap:wrap">${display}</div>
+      <button class="ghost icon-btn" style="border:none; color:var(--red)" onclick="deletePersonRule('${frag.replace(/'/g,"\\'")}')">×</button>
+    </div>`;
+  }).join('') : '<div style="color:var(--text-3); padding:20px; text-align:center">Sin reglas de split aún</div>';
+  document.getElementById('rulesModal').querySelector('h3').textContent = 'Reglas de split (personas)';
+  document.getElementById('rulesModal').querySelector('.modal-desc').textContent = 'Cuando categorizas un movimiento con división por porcentaje y marcas "Recordar", la regla queda guardada acá.';
+  document.getElementById('rulesModal').classList.add('visible');
+}
+
+function deletePersonRule(frag) {
+  delete state.personRules[frag];
+  saveState();
+  viewPersonRules();
+}
+
+function viewCats() {
+  const list = document.getElementById('catsList');
+  list.innerHTML = GROUP_KEYS.map(g => {
+    const subs = state.categories[g] || [];
+    return `<div class="cat-group-section" style="margin-bottom:18px">
+      <div class="cat-group-header">
+        <span class="emoji">${GROUPS[g].emoji}</span>
+        <span class="name">${GROUPS[g].label}</span>
+        <span style="margin-left:auto; font-family:var(--mono); font-size:10px; color:var(--text-3)">${subs.length} sub</span>
+      </div>
+      <div class="cat-options" style="margin-top:8px">
+        ${subs.map(sub => `
+          <span class="cat-option" style="cursor:default" title="${escapeHtml(sub)}">
+            ${escapeHtml(sub)}
+            <button class="ghost icon-btn" style="margin-left:4px; border:none; padding:0; width:16px; height:16px; color:var(--red)" onclick="deleteSub('${g}','${sub.replace(/'/g,"\\'")}')">×</button>
+          </span>
+        `).join('')}
+        <span class="cat-option" style="border-style:dashed; cursor:pointer" onclick="addSub('${g}')">+ agregar</span>
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('catsModal').classList.add('visible');
+}
+function deleteSub(g, sub) {
+  if (!confirm(`¿Eliminar "${sub}" del grupo ${g}? Los movimientos con esta categoría quedarán sin categorizar.`)) return;
+  state.categories[g] = state.categories[g].filter(s => s !== sub);
+  const cat = joinCategory(g, sub);
+  Object.values(state.months).forEach(m => m.movements.forEach(mv => {
+    if (mv.category === cat) mv.category = null;
+  }));
+  // Borrar reglas que apunten a esta categoría
+  Object.keys(state.rules).forEach(k => {
+    if (state.rules[k] === cat) delete state.rules[k];
+  });
+  saveState();
+  viewCats();
+}
+function addSub(g) {
+  const v = prompt(`Nueva subcategoría para ${GROUPS[g].label}:`);
+  if (!v) return;
+  const sub = v.trim();
+  if (!sub) return;
+  if (!state.categories[g]) state.categories[g] = [];
+  if (state.categories[g].includes(sub)) { toast('Ya existe'); return; }
+  state.categories[g].push(sub);
+  state.categories[g].sort();
+  saveState();
+  viewCats();
+}
+
+/* ============================================================
+   IMPORT / EXPORT
+   ============================================================ */
+function exportData() {
+  openSyncModal();
+}
+
+function openSyncModal() {
+  // Calcular tamaño aproximado
+  const json = JSON.stringify(state, null, 2);
+  const sizeKb = (new Blob([json]).size / 1024).toFixed(1);
+  const months = Object.keys(state.months || {}).length;
+  const movs = Object.values(state.months || {}).reduce((s, m) => s + (m.movements || []).length, 0);
+
+  const modal = document.getElementById('syncModal');
+  document.getElementById('syncDataSummary').textContent =
+    `${months} mes${months !== 1 ? 'es' : ''} · ${movs} movimientos · ${sizeKb} KB`;
+  modal.classList.add('visible');
+}
+
+function doExportJSON() {
+  const json = JSON.stringify(state, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `gastos_${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast('✓ Archivo descargado');
+}
+
+function doShareWhatsApp() {
+  const json = JSON.stringify(state, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const fileName = `gastos_${new Date().toISOString().slice(0,10)}.json`;
+
+  // Web Share API — funciona en mobile Chrome/Safari
+  if (navigator.share && navigator.canShare) {
+    const file = new File([blob], fileName, { type: 'application/json' });
+    if (navigator.canShare({ files: [file] })) {
+      navigator.share({
+        title: 'Datos Gastos Dashboard',
+        text: 'Respaldo del dashboard de gastos',
+        files: [file]
+      }).then(() => {
+        closeModal('syncModal');
+        toast('✓ Compartido');
+      }).catch(() => {});
+      return;
+    }
+  }
+
+  // Fallback: descargar + abrir WhatsApp Web con instrucción
+  doExportJSON();
+  setTimeout(() => {
+    const msg = encodeURIComponent('Te envío el respaldo del dashboard de gastos 📊 — impórtalo desde el botón "Importar" en el dashboard.');
+    window.open('https://wa.me/?text=' + msg, '_blank');
+  }, 800);
+}
+
+function doCopyInstructions() {
+  const steps = `Para cargar tus datos en otro dispositivo:\n1. Descarga el archivo JSON desde el dashboard (botón exportar)\n2. Envíatelo por WhatsApp, AirDrop, email o cualquier medio\n3. Abre el dashboard en el otro dispositivo\n4. Toca el ícono de importar (flecha hacia arriba) y selecciona el archivo JSON`;
+  navigator.clipboard?.writeText(steps).then(() => toast('✓ Instrucciones copiadas'))
+    .catch(() => toast('Copia el texto manualmente'));
+}
+
+function importData(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const imported = JSON.parse(e.target.result);
+      if (!imported.months) throw new Error('Formato inválido');
+      if (!confirm('¿Reemplazar todos tus datos actuales con este respaldo?')) return;
+      state = imported;
+      normalizeLoadedState();
+      saveState({ immediate: true });
+      toast('✓ Datos importados');
+      renderAll();
+    } catch (err) {
+      toast('Error: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = '';
+}
+
+function exportCurrentMonth() {
+  const month = getCurrentMonth();
+  if (!month) return;
+  const headers = ['Fecha','Descripción','Comentario paréntesis','Comentario propio','Grupo','Subcategoría','Cuotas','Persona','Monto'];
+  const rows = month.movements.map(m => {
+    const p = m.category ? parseCategory(m.category) : null;
+    return [
+      m.date || '',
+      (m.description || '').replace(/"/g, '""'),
+      (m.userNote || '').replace(/"/g, '""'),
+      (m.comment || '').replace(/"/g, '""'),
+      p ? p.group : '',
+      p ? p.sub : '',
+      m.cuotas || '',
+      m.personSplit ? Object.entries(m.personSplit).map(([pn,v])=>`${pn}:${v}%`).join(';') : m.person,
+      m.amount
+    ];
+  });
+  const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `gastos_${month.id}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function deleteCurrentMonth() {
+  const month = getCurrentMonth();
+  if (!month) return;
+  if (!confirm(`¿Eliminar ${month.label}? Esta acción no se puede deshacer.`)) return;
+  await deleteReceiptsOfMonth(month);   // si no, las fotos quedan huérfanas
+  delete state.months[month.id];
+  saveState();
+  renderAll();
+}
+
+async function resetAll() {
+  if (!confirm('¿BORRAR TODO? Esto incluye meses, reglas y configuración.')) return;
+  if (!confirm('Última oportunidad. ¿Confirmas?')) return;
+  if (!_currentUser) return;
+  const { db, doc, deleteDoc } = window._fb;
+  const uid = _currentUser.uid;
+  detachLiveSync();
+  clearTimeout(_saveTimeout);
+  const ids = new Set([...Object.keys(state.months || {}), ...Object.keys(_written.months)]);
+  try {
+    for (const m of Object.values(state.months || {})) await deleteReceiptsOfMonth(m);
+    for (const id of ids) await deleteDoc(monthDocRef(uid, id));
+    await deleteDoc(doc(db, ROOT, uid));
+  } catch (e) {
+    console.error(e);
+    toast('⚠ Error borrando en el servidor');
+    return;
+  }
+  _written = { meta: null, metaLocal: null, months: {} };
+  closeSettings();
+  toast('Datos borrados');
+  setTimeout(() => location.reload(), 900);
+}
+
+/* ============================================================
+   BOLETAS: foto adjunta a un movimiento
+   ============================================================
+   Una foto por documento en ROOT/{uid}/receipts/{movId}.
+
+   Por que no Cloud Storage: desde el 3 de febrero de 2026 Firebase exige el
+   plan de pago Blaze para cualquier bucket, incluso el de por defecto. Guardar
+   la imagen como data URL en su propio documento de Firestore sale $0, no pide
+   tarjeta y usa la misma autenticacion que el resto.
+
+   Por que un documento aparte y no dentro del mes: Firestore limita cada
+   documento a 1 MB. Separadas, cada boleta tiene su propio margen y el
+   documento del mes no engorda ni se vuelve lento de sincronizar. En el
+   movimiento solo queda la bandera `hasReceipt`.
+   ============================================================ */
+
+// Margen real por documento: 1 MiB menos lo que ocupan los otros campos.
+const RECEIPT_MAX_BYTES = 700 * 1024;   // tamaño de la data URL ya codificada
+const RECEIPT_MAX_DIM   = 1400;         // lado mayor, en pixeles
+
+function receiptDocRef(uid, movId) {
+  const { db, doc } = window._fb;
+  return doc(db, ROOT, uid, 'receipts', movId);
+}
+
+// ── Comprimir en el navegador antes de subir ──────────────────
+// Una foto de iPhone son 3-5 MB; comprimida a 1400 px queda en 100-250 KB,
+// que es de sobra para leer el detalle de una boleta.
+async function compressImage(file) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch (e) {
+    bmp = await new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => rej(new Error('No pude leer la imagen'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  const w0 = bmp.width || bmp.naturalWidth;
+  const h0 = bmp.height || bmp.naturalHeight;
+  if (!w0 || !h0) throw new Error('Imagen sin dimensiones');
+
+  const scale = Math.min(1, RECEIPT_MAX_DIM / Math.max(w0, h0));
+  const w = Math.max(1, Math.round(w0 * scale));
+  const h = Math.max(1, Math.round(h0 * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';          // las boletas son papel: fondo blanco, no negro
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(bmp, 0, 0, w, h);
+  if (bmp.close) bmp.close();
+
+  // Bajar calidad hasta entrar en el margen del documento
+  let q = 0.72, url = canvas.toDataURL('image/jpeg', q);
+  while (url.length > RECEIPT_MAX_BYTES && q > 0.3) {
+    q -= 0.1;
+    url = canvas.toDataURL('image/jpeg', q);
+  }
+  // Si aun no entra, achicar el lienzo y reintentar una vez
+  if (url.length > RECEIPT_MAX_BYTES) {
+    const c2 = document.createElement('canvas');
+    c2.width = Math.round(w * 0.7); c2.height = Math.round(h * 0.7);
+    const x2 = c2.getContext('2d');
+    x2.fillStyle = '#fff'; x2.fillRect(0, 0, c2.width, c2.height);
+    x2.drawImage(canvas, 0, 0, c2.width, c2.height);
+    url = c2.toDataURL('image/jpeg', 0.6);
+  }
+  if (url.length > RECEIPT_MAX_BYTES) throw new Error('La imagen es demasiado grande');
+
+  return { data: url, w, h, bytes: url.length, quality: Math.round(q * 100) };
+}
+
+// ── Adjuntar ──────────────────────────────────────────────────
+// El input se crea al vuelo: con 150 movimientos en pantalla, dejar un input
+// por fila en el DOM seria un desperdicio.
+function attachReceipt(monthId, movId) {
+  if (!_currentUser) { toast('Inicia sesión primero'); return; }
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.capture = 'environment';   // en el celular abre la camara trasera directo
+  input.style.display = 'none';
+  document.body.appendChild(input);
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    input.remove();
+    if (!file) return;
+    await saveReceipt(monthId, movId, file);
+  });
+  input.click();
+}
+
+async function saveReceipt(monthId, movId, file) {
+  const month = state.months[monthId];
+  const mov = month && month.movements.find(m => m.id === movId);
+  if (!mov) return;
+
+  toast('Procesando foto…');
+  let img;
+  try {
+    img = await compressImage(file);
+  } catch (e) {
+    console.error(e);
+    toast('⚠ ' + (e.message || 'No pude procesar la imagen'));
+    return;
+  }
+
+  try {
+    const { setDoc } = window._fb;
+    await setDoc(receiptDocRef(_currentUser.uid, movId), {
+      data: img.data, w: img.w, h: img.h, bytes: img.bytes,
+      monthId: monthId, updatedAt: new Date().toISOString()
+    });
+  } catch (e) {
+    console.error('Error guardando boleta:', e);
+    toast('⚠ No pude guardar la boleta');
+    return;
+  }
+
+  mov.hasReceipt = true;
+  saveState();
+  renderMonth();
+  toast(`✓ Boleta guardada · ${Math.round(img.bytes / 1024)} KB`);
+}
+
+// ── Ver ───────────────────────────────────────────────────────
+async function openReceipt(monthId, movId) {
+  if (!_currentUser) return;
+  const month = state.months[monthId];
+  const mov = month && month.movements.find(m => m.id === movId);
+  if (!mov) return;
+
+  showReceiptViewer(null, monthId, movId, mov);
+  try {
+    const { getDoc } = window._fb;
+    const snap = await getDoc(receiptDocRef(_currentUser.uid, movId));
+    if (!snap.exists()) {
+      // La bandera quedo desincronizada: corregirla en vez de mostrar un hueco
+      mov.hasReceipt = false;
+      saveState();
+      closeReceiptViewer();
+      renderMonth();
+      toast('Esa boleta ya no está guardada');
+      return;
+    }
+    showReceiptViewer(snap.data(), monthId, movId, mov);
+  } catch (e) {
+    console.error(e);
+    closeReceiptViewer();
+    toast('⚠ No pude abrir la boleta');
+  }
+}
+
+function showReceiptViewer(data, monthId, movId, mov) {
+  let el = document.getElementById('receiptViewer');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'receiptViewer';
+    el.className = 'receipt-viewer';
+    el.addEventListener('click', ev => { if (ev.target === el) closeReceiptViewer(); });
+    document.body.appendChild(el);
+  }
+  const titulo = escapeHtml(mov.description || '');
+  const monto = fmtCLP(mov.amount);
+  el.innerHTML = `
+    <div class="receipt-box">
+      <div class="receipt-head">
+        <div class="receipt-title">${titulo}<span class="receipt-amount">${monto}</span></div>
+        <button class="ghost icon-btn" title="Cerrar" onclick="closeReceiptViewer()">✕</button>
+      </div>
+      <div class="receipt-body">
+        ${data
+          ? `<img src="${data.data}" alt="Boleta">`
+          : `<div class="receipt-loading">Cargando boleta…</div>`}
+      </div>
+      <div class="receipt-actions">
+        <button class="ghost" onclick="attachReceipt('${monthId}','${movId}')">Reemplazar</button>
+        <button class="danger ghost" onclick="deleteReceipt('${monthId}','${movId}')">Eliminar</button>
+        ${data ? `<span class="receipt-meta">${data.w}×${data.h} · ${Math.round((data.bytes || 0) / 1024)} KB</span>` : ''}
+      </div>
+    </div>`;
+  el.classList.add('visible');
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeReceiptViewer();
+});
+
+function closeReceiptViewer() {
+  const el = document.getElementById('receiptViewer');
+  if (el) { el.classList.remove('visible'); el.innerHTML = ''; }
+}
+
+async function deleteReceipt(monthId, movId) {
+  if (!confirm('¿Eliminar la foto de esta boleta?')) return;
+  const month = state.months[monthId];
+  const mov = month && month.movements.find(m => m.id === movId);
+  try {
+    const { deleteDoc } = window._fb;
+    await deleteDoc(receiptDocRef(_currentUser.uid, movId));
+  } catch (e) {
+    console.error(e);
+    toast('⚠ No pude eliminar la boleta');
+    return;
+  }
+  if (mov) { mov.hasReceipt = false; saveState(); }
+  closeReceiptViewer();
+  renderMonth();
+  toast('Boleta eliminada');
+}
+
+// Boton de una fila: abre la que hay, o pide una nueva
+function receiptButton(monthId, mov, size) {
+  const has = !!mov.hasReceipt;
+  const fn = has ? 'openReceipt' : 'attachReceipt';
+  const dim = size === 'card' ? 'width:30px;height:30px' : 'width:24px;height:22px; padding:0; font-size:13px';
+  return `<button class="ghost icon-btn${has ? ' has-receipt' : ''}" style="${dim}"
+    title="${has ? 'Ver boleta' : 'Adjuntar foto de la boleta'}"
+    onclick="${fn}('${monthId}','${mov.id}')">${has ? '🧾' : '📷'}</button>`;
+}
+
+// Al borrar un mes hay que borrar sus boletas, o quedan huerfanas ocupando
+// espacio para siempre.
+async function deleteReceiptsOfMonth(month) {
+  if (!_currentUser || !month) return;
+  const { deleteDoc } = window._fb;
+  const conFoto = (month.movements || []).filter(m => m.hasReceipt);
+  for (const m of conFoto) {
+    try { await deleteDoc(receiptDocRef(_currentUser.uid, m.id)); } catch (e) { console.error(e); }
+  }
+}
+
+/* ============================================================
+   THEME
+   ============================================================ */
+/* ============================================================
+   TOAST + DRAG&DROP + TABS + INIT
+   ============================================================ */
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+document.body.addEventListener('dragover', (e) => { e.preventDefault(); });
+document.body.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const files = Array.from(e.dataTransfer.files).filter(f => /\.(xls|xlsx)$/i.test(f.name));
+  if (!files.length) return;
+  const dt = new DataTransfer();
+  files.forEach(f => dt.items.add(f));
+  document.getElementById('fileInput').files = dt.files;
+  handleFileLoad({ target: { files: dt.files, value: '' } });
+});
+
+document.querySelectorAll('.tab').forEach(t => {
+  t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('tab-' + t.dataset.tab).classList.add('active');
+    syncBottomNav(t.dataset.tab);
+  });
+});
+
+function switchTab(tabId) {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
+  const tabEl = document.querySelector(`.tab[data-tab="${tabId}"]`);
+  if (tabEl) tabEl.classList.add('active');
+  const content = document.getElementById('tab-' + tabId);
+  if (content) content.classList.add('active');
+  syncBottomNav(tabId);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function syncBottomNav(tabId) {
+  document.querySelectorAll('.bottom-nav-item').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tabId);
+  });
+}
+
+function toggleMobileActions() {
+  const sheet = document.getElementById('mobileActionsSheet');
+  const overlay = document.getElementById('mobileActionsOverlay');
+  const open = sheet.style.display !== 'none';
+  sheet.style.display = open ? 'none' : 'block';
+  overlay.style.display = open ? 'none' : 'block';
+}
+
+// Sincronizar badge de "Sin cat" en bottom nav
+function syncNavBadge() {
+  const srcBadge = document.getElementById('uncatBadge');
+  const navBadge = document.getElementById('navBadge');
+  if (!navBadge) return;
+  const count = srcBadge?.textContent || '';
+  const visible = srcBadge?.style.display !== 'none' && count;
+  navBadge.style.display = visible ? 'flex' : 'none';
+  navBadge.textContent = count;
+}
+
+// Observar cambios en uncatBadge con MutationObserver
+const _badgeObserver = new MutationObserver(syncNavBadge);
+document.addEventListener('DOMContentLoaded', () => {
+  const badge = document.getElementById('uncatBadge');
+  if (badge) _badgeObserver.observe(badge, { attributes: true, childList: true, characterData: true, subtree: true });
+  syncNavBadge();
+});
+
+
+document.querySelectorAll('.modal-backdrop').forEach(m => {
+  m.addEventListener('click', (e) => {
+    if (e.target === m) m.classList.remove('visible');
+  });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('visible'));
+  }
+});
+
+function setTheme(theme) {
+  document.body.setAttribute('data-theme', theme);
+  const icon = document.getElementById('themeIcon');
+  const iconM = document.getElementById('themeIconMobile');
+  if (theme === 'light') {
+    if (icon) icon.innerHTML = '<path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42M12 5a7 7 0 1 0 0 14A7 7 0 0 0 12 5z"/>';
+    if (iconM) iconM.innerHTML = '<path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42M12 5a7 7 0 1 0 0 14A7 7 0 0 0 12 5z"/>';
+  } else {
+    if (icon) icon.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+    if (iconM) iconM.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  }
+}
+
+function toggleTheme() {
+  const current = document.body.getAttribute('data-theme') || 'dark';
+  const next = current === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  state.theme = next;
+  saveState();
+}
+
+// Init theme inmediato (antes de login)
+setTheme('dark');
