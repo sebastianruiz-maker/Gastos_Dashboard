@@ -513,6 +513,12 @@ async function migrateToSchema3(uid, legacyJson) {
   return s;
 }
 
+// Asegura la forma de state.ui (preferencias de interfaz que viajan con meta)
+function ensureUiState() {
+  if (!state.ui || typeof state.ui !== 'object' || Array.isArray(state.ui)) state.ui = {};
+  if (!Array.isArray(state.ui.selectedMonths)) state.ui.selectedMonths = [];
+}
+
 // Normaliza un estado recién cargado (o llegado de otro dispositivo)
 function normalizeLoadedState() {
   if (!state.customGroups) state.customGroups = {};
@@ -526,6 +532,7 @@ function normalizeLoadedState() {
   if (!state.savings) state.savings = { plan: {}, goals: [], payments: {} };
   if (!state.savings.payments) state.savings.payments = {};
   if (state.version !== 2) migrateFromV1(state);
+  ensureUiState();
 }
 
 // ── SYNC EN VIVO ENTRE DISPOSITIVOS ─────────────────────────────
@@ -804,6 +811,164 @@ window.onFbReady = onFbReady;
 let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
 state.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
 state.rules = { ...INITIAL_RULES };
+
+/* ============================================================
+   PERÍODO: qué meses mira la pestaña Resumen
+   ============================================================
+   El Resumen trabaja sobre N meses arbitrarios; la pestaña
+   Movimientos sigue siendo de a un mes, porque ahí se edita y
+   cada fila necesita saber a qué mes pertenece.
+
+   La selección vive en state.ui, así que viaja a Firestore con el
+   resto de la configuración: queda igual al volver, y también en
+   el otro dispositivo.
+   ============================================================ */
+
+// Primera vez: el año en curso. Si no hay nada de este año, el último mes cargado.
+function defaultSelection(all) {
+  const y = new Date().getFullYear();
+  const delAnio = all.filter(m => m.year === y);
+  return delAnio.length ? delAnio : all.slice(-1);
+}
+
+function selectedMonths() {
+  ensureUiState();
+  const all = sortedMonths();
+  if (!all.length) return [];
+  const set = new Set(state.ui.selectedMonths);
+  const sel = all.filter(m => set.has(m.id));   // ignora meses borrados
+  return sel.length ? sel : defaultSelection(all);
+}
+
+function setSelectedMonths(ids) {
+  ensureUiState();
+  state.ui.selectedMonths = ids.slice();
+  saveState();
+  renderResumen();
+}
+
+function toggleMonthChip(id) {
+  const cur = selectedMonths().map(m => m.id);
+  const i = cur.indexOf(id);
+  if (i >= 0) {
+    if (cur.length === 1) return;   // nunca dejar el período vacío
+    cur.splice(i, 1);
+  } else cur.push(id);
+  setSelectedMonths(cur);
+}
+
+function selectYear(year) {
+  const ids = sortedMonths().filter(m => String(m.year) === String(year)).map(m => m.id);
+  if (ids.length) setSelectedMonths(ids);
+}
+function selectAllMonths() {
+  const ids = sortedMonths().map(m => m.id);
+  if (ids.length) setSelectedMonths(ids);
+}
+function selectLastMonth() {
+  const all = sortedMonths();
+  if (all.length) setSelectedMonths([all[all.length - 1].id]);
+}
+
+function shortMonthLabel(m) {
+  const base = (m.monthNum != null && m.year)
+    ? MONTH_NAMES[m.monthNum] + ' ' + String(m.year).slice(2)
+    : (m.label || m.id);
+  return m.bank === 'falabella' ? base + '·F' : base;
+}
+
+// Suma varios meses en un objeto con la misma forma que un mes, para poder
+// reutilizar los mismos renderizadores sin tocarlos.
+function buildPeriod(months) {
+  const movements = [];
+  let bill = 0;
+  months.forEach(m => {
+    movements.push.apply(movements, m.movements || []);
+    bill += (m.billAmount || 0);
+  });
+  const uno = months.length === 1 ? months[0] : null;
+  return {
+    id: uno ? uno.id : '__periodo__',
+    label: uno ? uno.label : months.length + ' meses',
+    billAmount: bill,
+    payDate: uno ? uno.payDate : null,
+    year: uno ? uno.year : null,
+    monthNum: uno ? uno.monthNum : null,
+    income: uno ? uno.income : undefined,
+    movements: movements,
+    _months: months
+  };
+}
+
+function renderPeriodBar() {
+  const bar = document.getElementById('periodBar');
+  if (!bar) return;
+  const all = sortedMonths();
+  if (!all.length) { bar.style.display = 'none'; return; }
+  bar.style.display = 'block';
+
+  const sel = new Set(selectedMonths().map(m => m.id));
+  const years = [...new Set(all.map(m => m.year).filter(Boolean))].sort();
+
+  const esAnio = y => {
+    const ids = all.filter(m => m.year === y).map(m => m.id);
+    return ids.length === sel.size && ids.every(id => sel.has(id));
+  };
+
+  document.getElementById('periodYears').innerHTML =
+    years.map(y => `<button class="period-year${esAnio(y) ? ' active' : ''}" onclick="selectYear('${y}')">${y}</button>`).join('') +
+    `<button class="period-year${sel.size === all.length ? ' active' : ''}" onclick="selectAllMonths()">Todo</button>` +
+    `<button class="period-year${sel.size === 1 && sel.has(all[all.length-1].id) ? ' active' : ''}" onclick="selectLastMonth()">Último</button>`;
+
+  document.getElementById('periodMonths').innerHTML = all.map(m =>
+    `<button class="period-month${sel.has(m.id) ? ' active' : ''}" onclick="toggleMonthChip('${m.id}')" title="${escapeHtml(m.label)}">${escapeHtml(shortMonthLabel(m))}</button>`
+  ).join('');
+
+  const period = buildPeriod(selectedMonths());
+  const gasto = period.movements.filter(mv => !isAdjustment(mv.category) && !mv.excluded)
+                                .reduce((s, mv) => s + (isReversa(mv) ? reversaAmount(mv) : mv.amount), 0);
+  const n = sel.size;
+  document.getElementById('periodSummary').innerHTML =
+    `<span>${n} ${n === 1 ? 'mes' : 'meses'}</span><strong>${fmtCLP(gasto)}</strong>`;
+}
+
+/* ── Resumen: tendencias arriba, agregados abajo ── */
+function renderResumen() {
+  renderPeriodBar();
+  const months = selectedMonths();
+  if (!months.length) return;
+  const period = buildPeriod(months);
+  const movs = period.movements;
+
+  renderKPIs(period, movs);
+  renderFinancialAnalysis(months.length === 1 ? months[0] : null);
+  renderCatChart(movs);
+  renderPersonChart(movs);
+  renderMerchants(movs);
+  renderTrends(months);
+}
+
+/* ── Chip de pendientes en la pestaña Movimientos ── */
+let _uncatFilter = false;
+
+function toggleUncatFilter() {
+  _uncatFilter = !_uncatFilter;
+  const g = document.getElementById('uncatGrouper');
+  if (g) g.style.display = _uncatFilter ? 'block' : 'none';
+  renderMonth();
+}
+
+function renderUncatBar(month) {
+  const bar = document.getElementById('uncatBar');
+  if (!bar) return;
+  const n = (month.movements || []).filter(m => !m.category).length;
+  bar.style.display = 'flex';
+  document.getElementById('uncatChipN').textContent = n;
+  const chip = document.getElementById('uncatChip');
+  chip.classList.toggle('active', _uncatFilter);
+  document.getElementById('uncatHint').textContent =
+    n === 0 ? 'Todo clasificado en este mes' : (_uncatFilter ? 'Mostrando solo pendientes' : '');
+}
 
 /* ============================================================
    CATEGORÍA: parseCategory("CASA > Supermercado") → {group, sub}
@@ -1323,13 +1488,16 @@ function renderAll() {
   const monthIds = Object.keys(state.months);
   const hasData = monthIds.length > 0;
 
-  document.getElementById('emptyState').style.display = hasData ? 'none' : 'block';
-  document.getElementById('monthToolbar').style.display = hasData ? 'flex' : 'none';
-  document.getElementById('chartsRow').style.display = hasData ? 'grid' : 'none';
-  document.getElementById('chartsRow2').style.display = hasData ? 'grid' : 'none';
-  document.getElementById('tableSection').style.display = hasData ? 'block' : 'none';
-  document.getElementById('trendsContent').style.display = hasData ? 'block' : 'none';
-  document.getElementById('trendsEmpty').style.display = hasData ? 'none' : 'block';
+  const show = (id, v) => { const e = document.getElementById(id); if (e) e.style.display = v; };
+  show('emptyState', hasData ? 'none' : 'block');
+  show('monthToolbar', hasData ? 'flex' : 'none');
+  show('periodBar', hasData ? 'block' : 'none');
+  show('uncatBar', hasData ? 'flex' : 'none');
+  show('chartsRow', hasData ? 'grid' : 'none');
+  show('chartsRow2', hasData ? 'grid' : 'none');
+  show('tableSection', hasData ? 'block' : 'none');
+  show('trendsContent', hasData ? 'block' : 'none');
+  show('trendsEmpty', hasData ? 'none' : 'block');
 
   // El módulo de ahorro funciona sin gastos cargados
   renderSavings();
@@ -1341,8 +1509,8 @@ function renderAll() {
 
   populateMonthSelect();
   populatePersonFilter();
-  renderMonth();
-  renderTrends();
+  renderResumen();     // período: tendencias + agregados
+  renderMonth();       // mes elegido: tabla de detalle
   renderUncategorized();
 }
 
@@ -1489,21 +1657,20 @@ function renderMonth() {
     );
   }
 
-  renderKPIs(month, movs);
-  renderFinancialAnalysis(month);
-  renderDrilldownBanner(movs);
+  // Los KPIs y los gráficos viven en la pestaña Resumen, que trabaja sobre
+  // el período completo. Acá queda solo el detalle del mes elegido.
+  if (_uncatFilter) movs = movs.filter(m => !m.category);
+  renderUncatBar(month);
+  renderMovsTable(movs, month);
+}
 
-  let tableMovs = movs;
-  let chartMovs = movs;
-  if (drilldownGroup) {
-    tableMovs = movs.filter(m => groupOf(m.category) === drilldownGroup || (drilldownGroup === '__UNCAT__' && !m.category));
-    chartMovs = tableMovs;
-  }
-
-  renderCatChart(chartMovs);
-  renderPersonChart(chartMovs);
-  renderMerchants(chartMovs);
-  renderMovsTable(tableMovs, month);
+// Un "mes" puede ser un período sumado de varios: los KPIs se rotulan distinto.
+function _periodoEsUnMes(month) {
+  return !month._months || month._months.length === 1;
+}
+function _periodoSub(month) {
+  if (_periodoEsUnMes(month)) return 'lo que cobra el banco';
+  return `suma de ${month._months.length} meses`;
 }
 
 function renderKPIs(month, movs) {
@@ -1544,15 +1711,15 @@ function renderKPIs(month, movs) {
   });
 
   const kpis = [
-    { label: 'Monto facturado', value: month.billAmount, featured: true, sub: 'lo que cobra el banco', isCurrency: true },
-    { label: 'Gastos del mes', value: gastos, sub: `${gastosCount} compras`, isCurrency: true },
+    { label: 'Monto facturado', value: month.billAmount, featured: true, sub: _periodoSub(month), isCurrency: true },
+    { label: _periodoEsUnMes(month) ? 'Gastos del mes' : 'Gastos del período', value: gastos, sub: `${gastosCount} compras`, isCurrency: true },
     { label: 'Abonos hechos', value: abonos, sub: `${abonosCount} pagos en periodo`, isCurrency: true, neg: true },
-    { label: 'Pagar hasta', value: month.payDate, isDate: true, sub: 'fecha límite' },
+    { label: 'Pagar hasta', value: month.payDate, isDate: true, sub: 'fecha límite', hide: !_periodoEsUnMes(month) },
     { label: 'Cuotas a futuro', value: cuotasFuturas, isCurrency: true, sub: cuotasFuturasCount > 0 ? `${cuotasFuturasCount} compras en curso` : 'sin compromisos' },
     { label: 'Sin categorizar', value: uncat, isCount: true, warn: uncat > 0, sub: uncat > 0 ? 'requieren input' : 'todo listo' }
   ];
 
-  document.getElementById('kpis').innerHTML = kpis.map(k => {
+  document.getElementById('kpis').innerHTML = kpis.filter(k => !k.hide).map(k => {
     let val;
     if (k.isCount) val = k.value;
     else if (k.isDate) val = k.value ? fmtDate(k.value) : '—';
@@ -1576,6 +1743,12 @@ function getMonthIncome(month) {
 }
 
 function renderFinancialAnalysis(month) {
+  // Solo tiene sentido sobre un mes: con varios seleccionados se oculta.
+  if (!month) {
+    const el = document.getElementById('financialAnalysis');
+    if (el) el.style.display = 'none';
+    return;
+  }
   const container = document.getElementById('financialAnalysis');
   const income = getMonthIncome(month);
 
@@ -2966,8 +3139,8 @@ function editIndivNote(monthId, movId) {
 /* ============================================================
    TENDENCIAS
    ============================================================ */
-function renderTrends() {
-  const months = sortedMonths();
+function renderTrends(monthsArg) {
+  const months = monthsArg && monthsArg.length ? monthsArg : sortedMonths();
   if (!months.length) return;
 
   const totals = months.map(m => ({
