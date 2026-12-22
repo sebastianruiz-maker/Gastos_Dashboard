@@ -138,6 +138,7 @@
   <!-- TABS -->
   <div class="tabs" id="tabs">
     <button class="tab active" data-tab="resumen">Resumen</button>
+    <button class="tab" data-tab="registro">Registro <span class="badge" id="regBadge" style="display:none">0</span></button>
     <button class="tab" data-tab="movs">Movimientos <span class="badge" id="uncatBadge" style="display:none">0</span></button>
     <button class="tab" data-tab="savings">Ahorro</button>
   </div>
@@ -156,95 +157,74 @@
       <div class="period-summary" id="periodSummary"></div>
     </div>
 
-    <div id="trendsEmpty" style="display:none" class="empty-state">
-      <h2>Carga al menos un mes para ver tendencias</h2>
-      <p>Esta vista compara tus gastos a lo largo del tiempo y muestra patrones por grupo y por persona.</p>
+    <div id="resumenV2" style="display:none">
+      <div class="r2-top">
+      <div class="r2-hero">
+        <div class="r2-k" id="r2HeroK">Gasto del período</div>
+        <div class="r2-v" id="r2HeroV"></div>
+        <div class="r2-d" id="r2HeroD"></div>
+        <div class="r2-strip" id="r2Strip" style="display:none"></div>
+      </div>
+
+      <div class="r2-lead">
+        <div class="r2-lead-t">De todo eso, puedes mover</div>
+        <div class="r2-lead-v" id="r2LeadV"></div>
+        <div class="r2-lead-s" id="r2LeadS"></div>
+      </div>
+      </div>
+
+      <div class="r2-g2">
+      <div class="card r2-card">
+        <div class="card-h"><div class="card-title">En qué se divide</div><div class="card-sub">Toca para filtrar</div></div>
+        <div id="r2Ejes"></div>
+      </div>
+
+      <div class="card r2-card" id="r2CobrarCard" style="display:none">
+        <div class="card-h"><div class="card-title">Por cobrar</div><div class="card-sub">Asignado a otros</div></div>
+        <div id="r2Cobrar"></div>
+      </div>
+      </div>
+
+      <div class="card r2-card">
+        <div class="card-h"><div class="card-title">Mes a mes</div><div class="card-sub" id="r2ChartS">Todo</div></div>
+        <svg class="r2-chart" id="r2Chart" preserveAspectRatio="none"></svg>
+        <div class="r2-leg">
+          <span><i style="background:var(--accent)"></i>Discrecional</span><span><i style="background:var(--blue)"></i>Necesario</span>
+          <span><i style="background:var(--violet)"></i>Comprometido</span><span><i style="background:var(--text-3)"></i>Sin categorizar</span>
+        </div>
+      </div>
+
+      <div class="card r2-card">
+        <div class="card-h"><div class="card-title" id="r2TmT">Tipo de compra</div><div class="card-sub">Toca un bloque</div></div>
+        <div class="r2-tm" id="r2Tm"></div>
+        <div class="r2-leg" id="r2TmLeg"></div>
+        <div class="r2-det" id="r2TmDet"></div>
+      </div>
     </div>
-    <div id="trendsContent" style="display:none">
-      <div class="card" style="margin-bottom:16px">
-        <div class="card-h">
-          <div class="card-title">Evolución mensual</div>
-          <div class="card-sub">Gastos vs facturación</div>
-        </div>
-        <div class="chart-wrap tall"><canvas id="trendChart"></canvas></div>
-      </div>
-      <div class="compare-grid">
-        <div class="card">
-          <div class="card-h">
-            <div class="card-title">Grupos por mes</div>
-            <div class="card-sub">Stacked</div>
-          </div>
-          <div class="chart-wrap tall"><canvas id="trendCatChart"></canvas></div>
-        </div>
-        <div class="card">
-          <div class="card-h">
-            <div class="card-title">Personas por mes</div>
-            <div class="card-sub">Distribución</div>
-          </div>
-          <div class="chart-wrap tall"><canvas id="trendPersonChart"></canvas></div>
-        </div>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <div class="card-h">
-          <div class="card-title">Resumen comparativo</div>
-          <div class="card-sub">Mes a mes por grupo</div>
-        </div>
-        <div class="table-wrap" style="max-height:none">
-          <table class="movs" id="compareTable">
-            <thead></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </div>
 
-  <!-- TAB 3 — AHORRO -->
-  
-
-    <!-- KPIs -->
-    <div class="kpi-grid" id="kpis"></div>
-
-    <!-- Análisis financiero (aparece si hay sueldo definido) -->
+    <!-- Análisis financiero: solo con un mes elegido -->
     <div id="financialAnalysis" style="display:none"></div>
-
-    <!-- Grupos: vista macro -->
-    <!-- Drilldown banner -->
-    <div id="drilldownBanner" style="display:none"></div>
-
-    <!-- Charts -->
-    <div class="charts-row" id="chartsRow" style="display:none">
-      <div class="card" style="grid-column: 1 / -1">
-        <div class="card-h">
-          <div class="card-title" id="catChartTitle">Detalle por subcategoría</div>
-          <div class="card-sub" id="catChartSub">Total</div>
-        </div>
-        <div id="catTableWrap"></div>
-      </div>
-    </div>
-
-    <div class="charts-row" id="chartsRow2" style="display:none">
-      <div class="card">
-        <div class="card-h">
-          <div class="card-title">Por persona</div>
-          <div class="card-sub">Distribución</div>
-        </div>
-        <div class="chart-wrap" style="height:240px"><canvas id="personChart"></canvas></div>
-      </div>
-      <div class="card">
-        <div class="card-h">
-          <div class="card-title">Top comercios</div>
-          <div class="card-sub">Mayor gasto</div>
-        </div>
-        <div class="merchants-list" id="merchantsList"></div>
-      </div>
-    </div>
-
-    
   </div>
 
-  <!-- TAB 2 — TENDENCIAS -->
-  
+  <div class="tab-content" id="tab-registro">
+    <div id="regContenido">
+      <div class="rg-aviso" id="regAviso" style="display:none"></div>
+      <button class="rg-shoot" onclick="nuevoRegistro()">
+        <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span>Registrar una compra</span>
+      </button>
+      <div class="rg-note">Foto, monto y concepto. La fecha se pone sola.</div>
+      <div class="rg-cuad" id="regCuadre"></div>
+      <div class="rg-note" id="regUlt"></div>
+      <div class="card r2-card" id="regPropCard" style="display:none">
+        <div class="card-h"><div class="card-title">Calzan con la cartola</div><div class="card-sub">Confirma o descarta</div></div>
+        <div id="regProp"></div>
+      </div>
+      <div class="card r2-card">
+        <div class="card-h"><div class="card-title">Tus registros</div><div class="card-sub">Toca uno para verlo</div></div>
+        <div id="regLista"></div>
+      </div>
+    </div>
   </div>
 
   <div class="tab-content" id="tab-movs">
@@ -381,11 +361,8 @@
     </div>
   </div>
 
-  <!-- TAB 4 — SIN CATEGORIZAR -->
-  
-  </div>
 
-<div class="footer-note">datos almacenados localmente · 100% privado</div>
+<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos</div>
 </div>
 
 <!-- BOTTOM NAV — solo mobile -->
@@ -393,6 +370,11 @@
   <button class="bottom-nav-item active" data-tab="resumen" onclick="switchTab('resumen')">
     <svg class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg>
     <span>Resumen</span>
+  </button>
+  <button class="bottom-nav-item" data-tab="registro" onclick="switchTab('registro')">
+    <svg class="icon" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+    <span>Registro</span>
+    <span class="badge nav-badge" id="regBadgeNav" style="display:none">0</span>
   </button>
   <button class="bottom-nav-item" data-tab="movs" onclick="switchTab('movs')">
     <svg class="icon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h12"/></svg>
@@ -430,6 +412,33 @@
 <div id="mobileActionsOverlay" style="display:none; position:fixed; inset:0; z-index:299; background:rgba(0,0,0,0.4)" onclick="toggleMobileActions()"></div>
 
 <!-- MODAL — Categoría picker -->
+<div class="modal-backdrop" id="regModal" onclick="if(event.target===this)cerrarRegistro()">
+  <div class="modal md-modal">
+    <h3>Nueva compra</h3>
+    <div class="rg-shot" id="regShot" onclick="regTomarFoto()">📷  Foto de la boleta (opcional)</div>
+    <label class="rg-lbl" for="regMonto">Monto</label>
+    <div class="rg-amt"><span>$</span><input id="regMonto" inputmode="numeric" placeholder="0" oninput="regFmtMonto(this)" autocomplete="off"></div>
+    <label class="rg-lbl" for="regConcepto">Concepto</label>
+    <input id="regConcepto" class="rg-fld" placeholder="Escribe o elige de abajo" oninput="regSugerir()" autocomplete="off">
+    <div class="rg-sug" id="regSugL"></div>
+    <div class="rg-chips" id="regSugC"></div>
+    <div class="rg-auto"><span id="regFechaTxt"></span><button onclick="regCambiarFecha()">cambiar</button></div>
+    <input type="date" id="regFechaIn" class="rg-fld" style="display:none" onchange="regFechaElegida(this.value)">
+    <div class="modal-actions">
+      <button class="ghost" onclick="cerrarRegistro()">Cancelar</button>
+      <button class="primary" id="regGuardar" onclick="guardarRegistro()">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="regDetModal" onclick="if(event.target===this)cerrarRegDet()">
+  <div class="modal md-modal" id="regDetBody"></div>
+</div>
+
+<div class="modal-backdrop" id="movDetModal" onclick="if(event.target===this)closeMovDetail()">
+  <div class="modal md-modal" id="movDetBody"></div>
+</div>
+
 <div class="modal-backdrop" id="catModal">
   <div class="modal">
     <h3>Categorizar movimiento</h3>
@@ -598,6 +607,7 @@
 
     <div class="modal-section-title">Datos</div>
     <button class="ghost" onclick="openSyncModal()">Exportar respaldo</button>
+    <button class="ghost" onclick="revertTaxonomy()">Volver a categorías antiguas</button>
     <button class="danger ghost" onclick="resetAll()">Borrar todo</button>
 
     <div class="modal-actions">

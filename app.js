@@ -2,6 +2,16 @@
    TAXONOMÍA: Grupos y subcategorías
    ============================================================ */
 const BASE_GROUPS = {
+  MOVILIDAD:  { emoji: '🚗', color: 'var(--g-auto)',       label: 'Movilidad' },
+  CASA:       { emoji: '🏠', color: 'var(--g-casa)',       label: 'Casa' },
+  SALIR:      { emoji: '🍻', color: 'var(--g-ocio)',       label: 'Salir' },
+  COMPRAS:    { emoji: '🛍️', color: 'var(--g-compras)',    label: 'Compras' },
+  FINANZAS:   { emoji: '💳', color: 'var(--g-finanzas)',   label: 'Finanzas' },
+  OTROS:      { emoji: '📌', color: 'var(--g-salud)',      label: 'Otros' },
+  AJUSTES:    { emoji: '↩️', color: 'var(--g-ajustes)',    label: 'Ajustes' }
+};
+// Grupos de la taxonomía v1: solo se usan si se revierte la migración
+const OLD_BASE_GROUPS = {
   CASA:       { emoji: '🏠', color: 'var(--g-casa)',       label: 'Casa' },
   AUTO:       { emoji: '🚗', color: 'var(--g-auto)',       label: 'Auto' },
   COMIDA:     { emoji: '🍔', color: 'var(--g-comida)',     label: 'Comida' },
@@ -44,16 +54,168 @@ function getGroupKeys() {
 Object.defineProperty(window, 'GROUP_KEYS', { get: getGroupKeys });
 
 const INITIAL_CATEGORIES = {
-  CASA: ['Supermercado', 'Servicios', 'Arreglos', 'Decoración'],
-  AUTO: ['Bencina', 'Seguro', 'TAG', 'Mantención', 'Lavado'],
-  COMIDA: ['Delivery', 'Restaurantes', 'Café / Snacks', 'Comida rápida'],
-  OCIO: ['Botillería', 'Salidas', 'Eventos', 'Cine / Streaming', 'Deportes'],
-  COMPRAS: ['Ropa', 'Tecnología', 'Regalos', 'Niños', 'Otros'],
-  TRANSPORTE: ['Uber / Taxi', 'BIP / Metro', 'Otros'],
-  SALUD: ['Médico', 'Farmacia', 'Seguro de salud', 'Óptica / Dental'],
-  FINANZAS: ['Comisión banco', 'Intereses', 'Seguros personales', 'Suscripciones', 'Contribuciones', 'Deuda internacional'],
+  MOVILIDAD: ['Bencina', 'Estacionamiento y TAG', 'Uber y transporte', 'Mantención auto'],
+  CASA: ['Supermercado', 'Cuentas de la casa', 'Hogar y trámites'],
+  SALIR: ['Botillería', 'Comer afuera', 'Salidas y eventos'],
+  COMPRAS: ['Ropa', 'Tecnología', 'Otras compras'],
+  FINANZAS: ['Deuda internacional', 'Seguros y suscripciones', 'Costos del banco'],
+  OTROS: ['Salud', 'Trabajo y estudios'],
   AJUSTES: ['Abono TC', 'Reversa']
 };
+
+
+/* ============================================================
+   TAXONOMÍA v2: 18 tipos en 6 grupos (antes 51 subcategorías en 12 grupos)
+   ============================================================
+   TAX_MAP traduce cada categoría antigua a su tipo nuevo. Es idempotente:
+   aplicarlo dos veces da lo mismo, porque ningún nombre nuevo es una clave
+   antigua que apunte a otra cosa. migrateTaxonomy() guarda la categoría
+   anterior en mv.catPrev para poder revertir con revertTaxonomy(). */
+const TAX_VERSION = 2;
+const TAX_MAP = {
+  "AUTO > Bencina": "MOVILIDAD > Bencina",
+  "TRANSPORTE > Estacionamiento": "MOVILIDAD > Estacionamiento y TAG",
+  "AUTO > Estacionamiento": "MOVILIDAD > Estacionamiento y TAG",
+  "AUTO > TAG": "MOVILIDAD > Estacionamiento y TAG",
+  "TRANSPORTE > Uber / Taxi": "MOVILIDAD > Uber y transporte",
+  "TRANSPORTE > BIP / Metro": "MOVILIDAD > Uber y transporte",
+  "AUTO > Mantención": "MOVILIDAD > Mantención auto",
+  "CASA > Supermercado": "CASA > Supermercado",
+  "CASA > Servicios": "CASA > Cuentas de la casa",
+  "CASA > Arreglos": "CASA > Hogar y trámites",
+  "CASA > Decoración": "CASA > Hogar y trámites",
+  "CASA > Mascotas": "CASA > Hogar y trámites",
+  "CASA > Documentos Personales": "CASA > Hogar y trámites",
+  "FINANZAS > Contribuciones": "CASA > Hogar y trámites",
+  "OCIO > Botillería": "SALIR > Botillería",
+  "COMIDA > Antojos": "SALIR > Comer afuera",
+  "COMIDA > Restaurantes": "SALIR > Comer afuera",
+  "COMIDA > Comida rápida": "SALIR > Comer afuera",
+  "COMIDA > Delivery": "SALIR > Comer afuera",
+  "COMIDA > Café / Snacks": "SALIR > Comer afuera",
+  "COMIDA > Almuerzo": "SALIR > Comer afuera",
+  "COMIDA > Desayuno": "SALIR > Comer afuera",
+  "OCIO > Salidas": "SALIR > Salidas y eventos",
+  "OCIO > Eventos": "SALIR > Salidas y eventos",
+  "OCIO > Deportes": "SALIR > Salidas y eventos",
+  "COMPRAS > Ropa": "COMPRAS > Ropa",
+  "COMPRAS > Tecnología": "COMPRAS > Tecnología",
+  "COMPRAS > Otros": "COMPRAS > Otras compras",
+  "COMPRAS > Regalos": "COMPRAS > Otras compras",
+  "COMPRAS > Articulos personales": "COMPRAS > Otras compras",
+  "COMPRAS > Equipamiento": "COMPRAS > Otras compras",
+  "PERSONAL > Peluqueria": "COMPRAS > Otras compras",
+  "FINANZAS > Deuda internacional": "FINANZAS > Deuda internacional",
+  "AUTO > Seguro": "FINANZAS > Seguros y suscripciones",
+  "FINANZAS > Seguros personales": "FINANZAS > Seguros y suscripciones",
+  "FINANZAS > Suscripciones": "FINANZAS > Seguros y suscripciones",
+  "FINANZAS > Comisión banco": "FINANZAS > Costos del banco",
+  "FINANZAS > Intereses": "FINANZAS > Costos del banco",
+  "SALUD > Farmacia": "OTROS > Salud",
+  "SALUD > Óptica / Dental": "OTROS > Salud",
+  "TRABAJO > Eventos": "OTROS > Trabajo y estudios",
+  "TRABAJO > Plataformas": "OTROS > Trabajo y estudios",
+  "ESTUDIOS > Idiomas": "OTROS > Trabajo y estudios",
+  "AUTO > Lavado": "MOVILIDAD > Mantención auto",
+  "COMPRAS > Niños": "COMPRAS > Otras compras",
+  "OCIO > Cine / Streaming": "SALIR > Salidas y eventos",
+  "SALUD > Médico": "OTROS > Salud",
+  "SALUD > Seguro de salud": "FINANZAS > Seguros y suscripciones",
+  "TRANSPORTE > Otros": "MOVILIDAD > Uber y transporte"
+};
+
+// Eje de cada tipo: comp = comprometido, nec = necesario, disc = discrecional
+const TYPE_AXIS = {
+  "MOVILIDAD > Bencina": "nec",
+  "MOVILIDAD > Estacionamiento y TAG": "nec",
+  "MOVILIDAD > Uber y transporte": "nec",
+  "MOVILIDAD > Mantención auto": "nec",
+  "CASA > Supermercado": "nec",
+  "CASA > Cuentas de la casa": "comp",
+  "CASA > Hogar y trámites": "nec",
+  "SALIR > Botillería": "disc",
+  "SALIR > Comer afuera": "disc",
+  "SALIR > Salidas y eventos": "disc",
+  "COMPRAS > Ropa": "disc",
+  "COMPRAS > Tecnología": "disc",
+  "COMPRAS > Otras compras": "disc",
+  "FINANZAS > Deuda internacional": "comp",
+  "FINANZAS > Seguros y suscripciones": "comp",
+  "FINANZAS > Costos del banco": "comp",
+  "OTROS > Salud": "nec",
+  "OTROS > Trabajo y estudios": "comp"
+};
+
+const mapCat = c => (c && TAX_MAP[c]) ? TAX_MAP[c] : c;
+
+// Migra el estado a la taxonomía v2. Devuelve cuántos movimientos cambiaron
+// (0 si ya estaba migrado). No escribe nada: quien llama decide cuándo guardar.
+function migrateTaxonomy(s) {
+  if (!s || s.taxVersion >= TAX_VERSION) return 0;
+  let n = 0;
+  Object.values(s.months || {}).forEach(m => (m.movements || []).forEach(mv => {
+    const nueva = mapCat(mv.category);
+    if (nueva !== mv.category) {
+      if (mv.catPrev === undefined) mv.catPrev = mv.category;   // para revertir
+      mv.category = nueva; n++;
+    }
+  }));
+
+  // Respaldo de lo que se reemplaza, para revertTaxonomy()
+  s.taxPrev = {
+    categories: JSON.parse(JSON.stringify(s.categories || {})),
+    customGroups: JSON.parse(JSON.stringify(s.customGroups || {})),
+    rules: Object.assign({}, s.rules || {})
+  };
+
+  const reglas = {};
+  Object.entries(s.rules || {}).forEach(([k, v]) => { reglas[k] = mapCat(v); });
+  s.rules = reglas;
+
+  // Categorías: la taxonomía nueva, más cualquier subcategoría propia que el
+  // mapa no conozca (hoy no hay ninguna, pero no se pierde si aparece).
+  const cats = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
+  const grupos = {};
+  Object.entries(s.taxPrev.categories).forEach(([g, subs]) => (subs || []).forEach(sub => {
+    const full = g + ' > ' + sub;
+    if (g === 'AJUSTES' || TAX_MAP[full]) return;
+    (cats[g] = cats[g] || []);
+    if (!cats[g].includes(sub)) cats[g].push(sub);
+    if (!BASE_GROUPS[g] && s.taxPrev.customGroups[g]) grupos[g] = s.taxPrev.customGroups[g];
+  }));
+  s.categories = cats;
+  s.customGroups = grupos;
+  s.taxVersion = TAX_VERSION;
+  return n;
+}
+
+// Vuelve a las categorías anteriores a la migración.
+function revertTaxonomy() {
+  if (!state.taxPrev) { toast('No hay una migración que revertir'); return; }
+  if (!confirm('¿Volver a las categorías antiguas? Los movimientos que clasificaste después de la migración quedarán en el tipo nuevo.')) return;
+  let n = 0;
+  Object.values(state.months || {}).forEach(m => (m.movements || []).forEach(mv => {
+    if (mv.catPrev !== undefined) { mv.category = mv.catPrev; delete mv.catPrev; n++; }
+  }));
+  state.categories = state.taxPrev.categories;
+  state.customGroups = state.taxPrev.customGroups;
+  state.rules = state.taxPrev.rules;
+  delete state.taxPrev;
+  Object.keys(state.categories).forEach(g => {
+    if (!BASE_GROUPS[g] && !state.customGroups[g] && OLD_BASE_GROUPS[g]) state.customGroups[g] = OLD_BASE_GROUPS[g];
+  });
+  state.taxVersion = 1;
+  saveState({ immediate: true });
+  renderAll();
+  toast(`Categorías antiguas restauradas · ${n} movimientos`);
+}
+
+// Eje de un movimiento: comp / nec / disc, 'sd' si no tiene categoría
+function axisOf(cat) {
+  if (!cat) return 'sd';
+  return TYPE_AXIS[cat] || 'disc';
+}
+
 
 /* Mapeo desde categorías legacy del Excel del usuario al nuevo sistema */
 const LEGACY_MAP = {
@@ -223,6 +385,10 @@ const INITIAL_RULES = {
   'PAGO PESOS':                  'AJUSTES > Abono TC',
   'FLOW *B2B WEB SPA':           'AJUSTES > Reversa'
 };
+// Los dos mapas de arriba se escribieron con la taxonomía v1: se traducen al cargar.
+Object.keys(LEGACY_MAP).forEach(k => { LEGACY_MAP[k] = mapCat(LEGACY_MAP[k]); });
+Object.keys(INITIAL_RULES).forEach(k => { INITIAL_RULES[k] = mapCat(INITIAL_RULES[k]); });
+
 
 /* ============================================================
    ESTADO Y PERSISTENCIA
@@ -616,6 +782,7 @@ function buildFreshState(wizardData) {
   const s = JSON.parse(JSON.stringify(DEFAULT_STATE));
   s.categories = JSON.parse(JSON.stringify(INITIAL_CATEGORIES));
   s.rules = { ...INITIAL_RULES };
+  s.taxVersion = TAX_VERSION;
   s.customGroups = {};
   s.persons = wizardData.persons || ['YO', 'OTRO'];
   s.dashName = wizardData.dashName || 'Mi Dashboard';
@@ -729,7 +896,7 @@ async function wizardFinish() {
   await saveState({ immediate: true });
   document.getElementById('wizardScreen').classList.remove('visible');
   startApp();
-  if (_currentUser) attachLiveSync(_currentUser.uid);
+  if (_currentUser) { attachLiveSync(_currentUser.uid); attachRegistro(_currentUser.uid); }
 }
 
 // ── INICIALIZACIÓN ──────────────────────────────────────────────
@@ -781,10 +948,17 @@ function onFbReady() {
         // Usuario existente — normalizar y arrancar
         state = loaded;
         normalizeLoadedState();
+        const _tv = state.taxVersion, _nTax = migrateTaxonomy(state);
         syncMetaBaseline();   // la normalización no debe disparar una escritura
+        if (state.taxVersion !== _tv) _written.metaLocal = null;   // ...pero la migración sí
         document.getElementById('loginScreen').style.display = 'none';
         startApp();
         attachLiveSync(user.uid);
+        attachRegistro(user.uid);
+        if (state.taxVersion !== _tv) {
+          saveState({ immediate: true });
+          toast(`✓ Categorías ordenadas en 18 tipos · ${_nTax} movimientos`);
+        }
         if (_migratedNow) {
           toast('✓ Datos reorganizados: ' + _migratedNow + ' mes(es) en documentos separados');
           _migratedNow = 0;
@@ -796,6 +970,7 @@ function onFbReady() {
       }
     } else {
       detachLiveSync();
+      detachRegistro();
       _currentUser = null;
       _written = { meta: null, metaLocal: null, months: {} };
       document.getElementById('loginScreen').style.display = 'flex';
@@ -932,21 +1107,6 @@ function renderPeriodBar() {
     `<span>${n} ${n === 1 ? 'mes' : 'meses'}</span><strong>${fmtCLP(gasto)}</strong>`;
 }
 
-/* ── Resumen: tendencias arriba, agregados abajo ── */
-function renderResumen() {
-  renderPeriodBar();
-  const months = selectedMonths();
-  if (!months.length) return;
-  const period = buildPeriod(months);
-  const movs = period.movements;
-
-  renderKPIs(period, movs);
-  renderFinancialAnalysis(months.length === 1 ? months[0] : null);
-  renderCatChart(movs);
-  renderPersonChart(movs);
-  renderMerchants(movs);
-  renderTrends(months);
-}
 
 /* ── Chip de pendientes en la pestaña Movimientos ── */
 let _uncatFilter = false;
@@ -969,6 +1129,253 @@ function renderUncatBar(month) {
   document.getElementById('uncatHint').textContent =
     n === 0 ? 'Todo clasificado en este mes' : (_uncatFilter ? 'Mostrando solo pendientes' : '');
 }
+
+/* ============================================================
+   RESUMEN v2: qué gastaste, cuánto puedes mover y en qué tipo
+   ============================================================
+   Todo se calcula sobre el período elegido en la barra de meses
+   (selectedMonths). Montos: se excluyen ajustes y movimientos
+   marcados como excluidos; las reversas restan del total.
+   ============================================================ */
+const EJES = {
+  disc: { n: 'Discrecional',    c: 'var(--accent)', d: 'Lo puedes cortar mañana' },
+  nec:  { n: 'Necesario',       c: 'var(--blue)',   d: 'Lo puedes mover, con esfuerzo' },
+  comp: { n: 'Comprometido',    c: 'var(--violet)', d: 'No lo puedes cambiar este mes' },
+  sd:   { n: 'Sin categorizar', c: 'var(--text-3)', d: 'No sabes en qué se fue' }
+};
+let _ejeSel = null, _tipoSel = null, _restoTipos = [];
+
+const fmtK = n => '$' + Math.round(n / 1000).toLocaleString('es-CL') + 'k';
+const esGasto = m => !m.excluded && !isAdjustment(m.category) && !isReversa(m);
+function totalGasto(movs) {
+  return movs.filter(m => !m.excluded && !isAdjustment(m.category))
+             .reduce((s, m) => s + (isReversa(m) ? reversaAmount(m) : m.amount), 0);
+}
+function porEje(movs) {
+  const o = { comp: 0, nec: 0, disc: 0, sd: 0 };
+  movs.filter(esGasto).forEach(m => { o[axisOf(m.category)] += m.amount; });
+  return o;
+}
+// Nombre de comercio sin prefijos de pasarela ni comuna, para agrupar
+function cleanMerchant(desc) {
+  let s = String(desc || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^(MERPAGO\*|MERCADOPAGO\*|MP \*|PAYU \*|DP \*|FLOW \*)/i, '');
+  s = s.replace(/\s+(SANTIAGO|LAS CONDES|PROVIDENCIA|MAIPU|E COMMERCE)$/i, '');
+  return s.trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+}
+const tipoKey = m => m.category || '__sd__';
+function tipoInfo(k) {
+  if (k === '__sd__') return { nombre: 'Sin categorizar', grupo: 'Sin categorizar', color: 'var(--text-3)', eje: 'sd' };
+  const p = parseCategory(k) || { group: '', sub: k };
+  const g = GROUPS[p.group];
+  return { nombre: p.sub, grupo: g ? g.label : p.group, color: g ? g.color : 'var(--text-3)', eje: axisOf(k) };
+}
+
+let _r2Scroll = false;
+function renderResumen() {
+  renderPeriodBar();
+  // La fila de meses parte mostrando los más recientes, que son los elegidos
+  if (!_r2Scroll) { const pm = document.getElementById('periodMonths'); if (pm && pm.scrollWidth > pm.clientWidth) { pm.scrollLeft = pm.scrollWidth; _r2Scroll = true; } }
+  const months = selectedMonths();
+  if (!months.length) return;
+  const movs = buildPeriod(months).movements;
+  renderHero(months, movs);
+  renderEjes(movs);
+  renderCobrar(movs);
+  renderMesAMes(months);
+  renderTipos(months, movs);
+  renderFinancialAnalysis(months.length === 1 ? months[0] : null);
+}
+
+function renderHero(months, movs) {
+  const n = months.length, tot = totalGasto(movs);
+  const all = sortedMonths(), prom = all.reduce((s, m) => s + totalGasto(m.movements || []), 0) / (all.length || 1);
+  const pm = tot / n, d = prom ? (pm / prom - 1) * 100 : 0;
+  document.getElementById('r2HeroK').textContent = n === 1 ? 'Gasto del mes' : `Gasto de ${n} meses`;
+  document.getElementById('r2HeroV').innerHTML = `<i>$</i>${Math.round(tot).toLocaleString('es-CL')}`;
+  document.getElementById('r2HeroD').innerHTML = n === all.length
+    ? `<span>${fmtCLP(pm)} al mes, en promedio</span>`
+    : `<span class="${d > 0 ? 'r2-up' : 'r2-down'}">${d > 0 ? '▲' : '▼'} <b>${Math.abs(d).toFixed(0)}%</b></span>` +
+      `<span>${fmtCLP(pm)} al mes · promedio histórico ${fmtCLP(prom)}</span>`;
+
+  // Con un solo mes, lo que dice la cartola: facturado, abonos, fecha y cuotas
+  const strip = document.getElementById('r2Strip');
+  if (n === 1) {
+    const m = months[0];
+    const abonos = movs.filter(x => !x.excluded && x.category === 'AJUSTES > Abono TC').reduce((s, x) => s + x.amount, 0);
+    let fut = 0;
+    movs.forEach(x => {
+      if (x.excluded || isAdjustment(x.category)) return;
+      const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/);
+      if (c && +c[2] > 1 && +c[1] < +c[2]) fut += x.amount * (+c[2] - +c[1]);
+    });
+    strip.innerHTML = [
+      ['Facturado', fmtCLP(m.billAmount || 0)],
+      ['Abonos', fmtCLP(abonos)],
+      ['Pagar hasta', m.payDate ? fmtDate(m.payDate) : '—'],
+      ['Cuotas a futuro', fmtCLP(fut)]
+    ].map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('');
+    strip.style.display = '';
+  } else strip.style.display = 'none';
+
+  const e = porEje(movs);
+  document.getElementById('r2LeadV').textContent = fmtCLP(e.disc);
+  document.getElementById('r2LeadS').textContent =
+    `${tot ? (e.disc / tot * 100).toFixed(0) : 0}% del total` +
+    (e.sd ? `. Ojo: ${fmtCLP(e.sd)} sin categorizar, no sabes qué son.` : '.');
+}
+
+function pickEje(k) { _ejeSel = _ejeSel === k ? null : k; renderResumen(); }
+
+function renderEjes(movs) {
+  const e = porEje(movs), tot = Object.values(e).reduce((s, v) => s + v, 0) || 1;
+  const rev = movs.filter(m => !m.excluded && isReversa(m)).reduce((s, m) => s + reversaAmount(m), 0);
+  document.getElementById('r2Ejes').innerHTML = ['disc', 'nec', 'comp', 'sd'].filter(k => e[k] > 0).map(k => {
+    const v = EJES[k], p = e[k] / tot * 100;
+    return `<button class="r2-ax${_ejeSel === k ? ' on' : ''}" onclick="pickEje('${k}')">
+      <div class="r2-axt"><span class="r2-axn"><i class="r2-dot" style="background:${v.c}"></i>${v.n}</span>
+      <span><span class="r2-axa">${fmtCLP(e[k])}</span><span class="r2-axp">${p.toFixed(0)}%</span></span></div>
+      <div class="r2-bar"><i style="width:${p}%;background:${v.c}"></i></div>
+      <div class="r2-axd">${v.d}</div></button>`;
+  }).join('') + (rev ? `<div class="r2-note">Reversas del período: ${fmtCLP(rev)} (ya descontadas del total)</div>` : '');
+}
+
+function renderCobrar(movs) {
+  const yo = (state.persons || [])[0], o = {};
+  movs.forEach(m => {
+    if (m.excluded || isAdjustment(m.category)) return;
+    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
+    if (m.personSplit) Object.entries(m.personSplit).forEach(([p, pct]) => { if (p !== yo) o[p] = (o[p] || 0) + amt * pct / 100; });
+    else if (m.person && m.person !== yo) o[m.person] = (o[m.person] || 0) + amt;
+  });
+  const L = Object.entries(o).filter(x => Math.round(x[1]) > 0).sort((a, b) => b[1] - a[1]);
+  const card = document.getElementById('r2CobrarCard');
+  card.style.display = L.length ? '' : 'none';
+  if (card.parentElement) card.parentElement.classList.toggle('solo', !L.length);
+  document.getElementById('r2Cobrar').innerHTML = L.map(([p, v]) =>
+    `<div class="r2-hl"><b>${escapeHtml(p)}</b><span>te debe</span><i>${fmtCLP(v)}</i></div>`).join('');
+}
+
+function renderMesAMes(sel) {
+  const sv = document.getElementById('r2Chart'), all = sortedMonths(), ids = new Set(sel.map(m => m.id));
+  const W = 640, H = sv.clientHeight || 170, pb = 20;
+  const data = all.map(m => ({ m, e: porEje(m.movements || []) }));
+  const mx = Math.max(1, ...data.map(d => d.e.comp + d.e.nec + d.e.disc + d.e.sd)) * 1.1;
+  const bw = W / data.length, w = bw * .56;
+  let s = '';
+  data.forEach((d, i) => {
+    const x = i * bw + (bw - w) / 2, on = ids.has(d.m.id); let y = H - pb;
+    ['sd', 'disc', 'nec', 'comp'].forEach(k => {
+      const h = d.e[k] / mx * (H - pb - 8); y -= h;
+      if (h > 0) s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${EJES[k].c}" opacity="${on ? 1 : .22}"/>`;
+    });
+    if (data.length <= 10 || i % 2 === 0)
+      s += `<text x="${x + w / 2}" y="${H - 6}" text-anchor="middle" font-size="9.5" style="font-family:var(--mono);fill:var(--text-3)">${
+        escapeHtml(shortMonthLabel(d.m).split(' ')[0])}</text>`;
+  });
+  sv.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  sv.innerHTML = s;
+  document.getElementById('r2ChartS').textContent = ids.size === all.length ? 'TODO' : ids.size + ' SELECCIONADOS';
+}
+
+/* ── Tipo de compra: mapa de bloques ── */
+function squarify(items, x, y, w, h) {
+  const out = [];
+  const lay = (row, x, y, w, h) => {
+    const s = row.reduce((a, r) => a + r.a, 0);
+    if (w >= h) { const rw = s / h; let yy = y; row.forEach(r => { const rh = r.a / rw; out.push({ ...r, x, y: yy, w: rw, h: rh }); yy += rh; }); return [x + rw, y, w - rw, h]; }
+    const rh = s / w; let xx = x; row.forEach(r => { const rw = r.a / rh; out.push({ ...r, x: xx, y, w: rw, h: rh }); xx += rw; }); return [x, y + rh, w, h - rh];
+  };
+  const worst = (row, side) => {
+    const s = row.reduce((a, r) => a + r.a, 0), mx = Math.max(...row.map(r => r.a)), mn = Math.min(...row.map(r => r.a));
+    return Math.max(side * side * mx / (s * s), (s * s) / (side * side * mn));
+  };
+  let rest = items.slice(), row = [];
+  while (rest.length) {
+    const side = Math.min(w, h), c = rest[0];
+    if (!row.length || worst(row.concat(c), side) <= worst(row, side)) { row.push(c); rest.shift(); }
+    else { [x, y, w, h] = lay(row, x, y, w, h); row = []; }
+  }
+  if (row.length) lay(row, x, y, w, h);
+  return out;
+}
+
+function pickTipo(k) { _tipoSel = k; renderTipos(selectedMonths(), buildPeriod(selectedMonths()).movements); }
+
+function renderTipos(months, movs) {
+  const acc = {};
+  movs.filter(esGasto).forEach(m => { const k = tipoKey(m); acc[k] = (acc[k] || 0) + m.amount; });
+  const L = Object.entries(acc).filter(x => x[1] > 0).map(([k, v]) => ({ k, v, ...tipoInfo(k) })).sort((a, b) => b.v - a.v);
+  const box = document.getElementById('r2Tm'), W = box.clientWidth || 600, H = box.clientHeight || 320;
+  const tot = L.reduce((s, x) => s + x.v, 0) || 1;
+  if (!_tipoSel || (!acc[_tipoSel] && _tipoSel !== '__resto__')) _tipoSel = L.length ? L[0].k : null;
+
+  // En pantallas angostas no caben todos los bloques legibles: los chicos van a "+N más"
+  let T = L; _restoTipos = [];
+  if (W < 600 && L.length > 10) {
+    _restoTipos = L.slice(9);
+    T = L.slice(0, 9).concat([{ k: '__resto__', v: _restoTipos.reduce((s, x) => s + x.v, 0), nombre: `+${_restoTipos.length} más`, color: 'var(--text-3)', eje: '_' }]);
+  }
+  const enResto = _restoTipos.some(x => x.k === _tipoSel);
+  box.innerHTML = squarify(T.map(x => ({ ...x, a: x.v / tot * W * H })), 0, 0, W, H).map(r => {
+    const esR = r.k === '__resto__';
+    const cls = ['r2-tile', (r.k === _tipoSel || (esR && (enResto || _tipoSel === '__resto__'))) ? 'on' : '',
+      r.k === '__sd__' ? 'sd' : '', (_ejeSel && !esR && r.eje !== _ejeSel) ? 'dim' : '',
+      (r.w < 70 || r.h < 64) ? 'xs' : '', (r.w < 40 || r.h < 30) ? 'xxs' : ''].join(' ');
+    return `<div class="${cls}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--c:${r.color}"
+      onclick="pickTipo('${r.k.replace(/'/g, "\\'")}')" title="${escapeHtml(r.nombre)} · ${fmtCLP(r.v)}"><div>
+      <span class="r2-tn">${escapeHtml(r.nombre)}</span><span class="r2-tv"><b>${fmtK(r.v)}</b>${(r.v / tot * 100).toFixed(0)}%</span></div></div>`;
+  }).join('');
+
+  const grupos = [...new Map(L.map(x => [x.grupo, x.color])).entries()];
+  document.getElementById('r2TmLeg').innerHTML = grupos.map(([g, c]) => `<span><i style="background:${c}"></i>${escapeHtml(g)}</span>`).join('');
+  document.getElementById('r2TmT').textContent = _ejeSel ? 'Tipo de compra · ' + EJES[_ejeSel].n : 'Tipo de compra';
+
+  if (_tipoSel === '__resto__') {
+    document.getElementById('r2TmDet').innerHTML = `<div class="r2-dn" style="margin-bottom:10px">Los ${_restoTipos.length} tipos más chicos</div>` +
+      _restoTipos.map(x => `<button class="r2-row" onclick="pickTipo('${x.k.replace(/'/g, "\\'")}')"><span><i class="r2-dot" style="background:${x.color}"></i>${escapeHtml(x.nombre)}</span>
+        <span><span class="r2-axa">${fmtCLP(x.v)}</span><span class="r2-axp">${(x.v / tot * 100).toFixed(0)}%</span></span></button>`).join('');
+  } else renderTipoDet(_tipoSel, months);
+}
+
+function renderTipoDet(k, months) {
+  const el = document.getElementById('r2TmDet');
+  if (!k) { el.innerHTML = ''; return; }
+  const info = tipoInfo(k), all = sortedMonths(), n = months.length;
+  const deMes = m => (m.movements || []).filter(x => esGasto(x) && tipoKey(x) === k);
+  const tot = months.reduce((s, m) => s + deMes(m).reduce((a, x) => a + x.amount, 0), 0);
+  const cnt = months.reduce((s, m) => s + deMes(m).length, 0);
+  // Mismo largo de período, justo antes: para saber si sube o baja
+  const i0 = all.findIndex(m => m.id === months[0].id), prev = all.slice(Math.max(0, i0 - n), i0);
+  const pm = tot / n, ppm = prev.length ? prev.reduce((s, m) => s + deMes(m).reduce((a, x) => a + x.amount, 0), 0) / prev.length : null;
+  const dlt = ppm ? (pm / ppm - 1) * 100 : null;
+  const ids = new Set(months.map(m => m.id));
+  const S = all.map(m => deMes(m).reduce((a, x) => a + x.amount, 0)), mx = Math.max(1, ...S), W = 600, H = 54, bw = W / S.length;
+  const spk = S.map((v, i) => `<rect x="${i * bw + bw * .18}" y="${H - v / mx * (H - 4)}" width="${bw * .64}" height="${v / mx * (H - 4)}"
+    rx="2" fill="${info.color}" opacity="${ids.has(all[i].id) ? 1 : .25}"/>`).join('');
+  const com = {};
+  all.forEach(m => deMes(m).forEach(x => { const c = cleanMerchant(x.description); if (c) com[c] = (com[c] || 0) + 1; }));
+  const top = Object.entries(com).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  el.innerHTML = `<div class="r2-dh"><div><div class="r2-dn">${escapeHtml(info.nombre)}</div>
+      <div class="r2-dg">${escapeHtml(info.grupo)} · ${EJES[info.eje] ? EJES[info.eje].n : ''}</div></div>
+      <div style="text-align:right"><div class="r2-da">${fmtCLP(tot)}</div><div class="r2-dg">EN ${n} ${n === 1 ? 'MES' : 'MESES'}</div></div></div>
+    <div class="r2-dk">
+      <div><b>AL MES</b><strong>${fmtCLP(pm)}</strong><small>promedio</small></div>
+      <div><b>TENDENCIA</b><strong class="${dlt == null ? '' : (dlt > 0 ? 'r2-up' : 'r2-down')}">${dlt == null ? '—' : (dlt > 0 ? '▲ ' : '▼ ') + Math.abs(dlt).toFixed(0) + '%'}</strong>
+        <small>${ppm == null ? 'sin período previo' : 'vs ' + prev.length + ' meses antes'}</small></div>
+      <div><b>COMPRAS</b><strong>${cnt}</strong><small>${(cnt / n).toFixed(1).replace('.', ',')} al mes</small></div>
+      <div><b>TICKET</b><strong>${cnt ? fmtCLP(tot / cnt) : '—'}</strong><small>promedio por compra</small></div>
+    </div>
+    <svg class="r2-spk" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${spk}</svg>
+    <div class="r2-dg">${all.length} MESES · RESALTADO EL PERÍODO</div>
+    ${top.length ? `<div class="r2-dc">${top.map(([c, v]) => `<span>${escapeHtml(c)}<i>${v}×</i></span>`).join('')}</div>` : ''}`;
+}
+
+let _r2rz;
+window.addEventListener('resize', () => {
+  clearTimeout(_r2rz);
+  _r2rz = setTimeout(() => { if (document.getElementById('r2Tm') && state.months && Object.keys(state.months).length) renderResumen(); }, 150);
+});
 
 /* ============================================================
    CATEGORÍA: parseCategory("CASA > Supermercado") → {group, sub}
@@ -1493,6 +1900,7 @@ function renderAll() {
   show('monthToolbar', hasData ? 'flex' : 'none');
   show('periodBar', hasData ? 'block' : 'none');
   show('uncatBar', hasData ? 'flex' : 'none');
+  show('resumenV2', hasData ? 'block' : 'none');
   show('chartsRow', hasData ? 'grid' : 'none');
   show('chartsRow2', hasData ? 'grid' : 'none');
   show('tableSection', hasData ? 'block' : 'none');
@@ -1510,6 +1918,7 @@ function renderAll() {
   populateMonthSelect();
   populatePersonFilter();
   renderResumen();     // período: tendencias + agregados
+  renderRegistro();
   renderMonth();       // mes elegido: tabla de detalle
   renderUncategorized();
 }
@@ -2391,6 +2800,7 @@ function renderMovsTable(movs, month) {
     return b.date.localeCompare(a.date);
   });
   document.getElementById('movsCount').textContent = `${sorted.length} movs`;
+  const _hIdx = merchantIndex();   // para "N× antes"
 
   const tbody = document.getElementById('movsBody');
   tbody.innerHTML = sorted.map(m => {
@@ -2421,7 +2831,7 @@ function renderMovsTable(movs, month) {
         </td>
         <td class="date">${m.date ? fmtDate(m.date) : '—'}</td>
         <td class="desc">
-          <div class="desc-main" title="${escapeHtml(m.descriptionRaw || m.description)}">${escapeHtml(m.description)}</div>
+          <div class="desc-main md-open" title="Ver historial · ${escapeHtml(m.descriptionRaw || m.description)}" onclick="openMovDetail('${month.id}','${m.id}')">${escapeHtml(m.description)}</div>
           ${noteHtml}
         </td>
         <td>
@@ -2474,7 +2884,7 @@ function renderMovsTable(movs, month) {
 
       return `
         <div class="mov-card ${isUncat ? 'uncategorized' : ''} ${isExcl ? 'excluded' : ''}" data-id="${m.id}">
-          <div class="mov-card-top">
+          <div class="mov-card-top md-open" onclick="openMovDetail('${month.id}','${m.id}')">
             <div class="mov-card-desc">
               <div class="mov-card-date">${m.date ? fmtDate(m.date) : '—'}</div>
               ${escapeHtml(m.description)}
@@ -2488,6 +2898,7 @@ function renderMovsTable(movs, month) {
               <span class="sub-name">${sub}${m.autoUncertain ? ' <span style="color:var(--yellow)">*</span>' : ''}</span>
             </span>
             ${cuotasFmt && cuotasFmt !== '·' ? `<span class="mov-card-cuotas">${cuotasFmt} cuotas</span>` : ''}
+            ${(_hIdx[merchKey(m)] || 1) > 1 ? `<span class="mov-card-cuotas md-open" onclick="openMovDetail('${month.id}','${m.id}')" title="Ver historial">${_hIdx[merchKey(m)] - 1}× antes</span>` : ''}
             <div style="margin-left:auto; display:flex; gap:4px">
               <button class="ghost icon-btn" style="width:30px;height:30px" title="Comentario" onclick="editComment('${month.id}','${m.id}')">${m.comment ? '📝' : '✎'}</button>
               ${receiptButton(month.id, m, 'card')}
@@ -4036,6 +4447,7 @@ function importData(event) {
       if (!confirm('¿Reemplazar todos tus datos actuales con este respaldo?')) return;
       state = imported;
       normalizeLoadedState();
+      migrateTaxonomy(state);
       saveState({ immediate: true });
       toast('✓ Datos importados');
       renderAll();
@@ -4096,6 +4508,10 @@ async function resetAll() {
   const ids = new Set([...Object.keys(state.months || {}), ...Object.keys(_written.months)]);
   try {
     for (const m of Object.values(state.months || {})) await deleteReceiptsOfMonth(m);
+    for (const e of REG) {
+      if (e.foto) { try { await deleteDoc(receiptDocRef(uid, 'reg_' + e.id)); } catch (err) {} }
+      await deleteDoc(regRef(uid, e.id));
+    }
     for (const id of ids) await deleteDoc(monthDocRef(uid, id));
     await deleteDoc(doc(db, ROOT, uid));
   } catch (e) {
@@ -4234,6 +4650,7 @@ async function saveReceipt(monthId, movId, file) {
   }
 
   mov.hasReceipt = true;
+  delete mov.receiptRef;   // reemplazada: ahora la foto es propia del movimiento
   saveState();
   renderMonth();
   toast(`✓ Boleta guardada · ${Math.round(img.bytes / 1024)} KB`);
@@ -4249,7 +4666,7 @@ async function openReceipt(monthId, movId) {
   showReceiptViewer(null, monthId, movId, mov);
   try {
     const { getDoc } = window._fb;
-    const snap = await getDoc(receiptDocRef(_currentUser.uid, movId));
+    const snap = await getDoc(receiptDocRef(_currentUser.uid, mov.receiptRef || movId));
     if (!snap.exists()) {
       // La bandera quedo desincronizada: corregirla en vez de mostrar un hueco
       mov.hasReceipt = false;
@@ -4313,7 +4730,12 @@ async function deleteReceipt(monthId, movId) {
   const mov = month && month.movements.find(m => m.id === movId);
   try {
     const { deleteDoc } = window._fb;
-    await deleteDoc(receiptDocRef(_currentUser.uid, movId));
+    await deleteDoc(receiptDocRef(_currentUser.uid, (mov && mov.receiptRef) || movId));
+    if (mov && mov.receiptRef) {
+      const e = REG.find(r => 'reg_' + r.id === mov.receiptRef);
+      if (e) { e.foto = false; guardarReg(e).catch(() => {}); }
+      delete mov.receiptRef;
+    }
   } catch (e) {
     console.error(e);
     toast('⚠ No pude eliminar la boleta');
@@ -4340,10 +4762,474 @@ function receiptButton(monthId, mov, size) {
 async function deleteReceiptsOfMonth(month) {
   if (!_currentUser || !month) return;
   const { deleteDoc } = window._fb;
-  const conFoto = (month.movements || []).filter(m => m.hasReceipt);
+  // Las fotos que vienen del Registro son del registro, no del mes: no se borran acá
+  const conFoto = (month.movements || []).filter(m => m.hasReceipt && !m.receiptRef);
   for (const m of conFoto) {
     try { await deleteDoc(receiptDocRef(_currentUser.uid, m.id)); } catch (e) { console.error(e); }
   }
+}
+
+/* ============================================================
+   DETALLE DE MOVIMIENTO: historial, sugerencia y cuotas
+   ============================================================
+   Al tocar un movimiento se abre su ficha. La sugerencia sale de
+   cómo clasificaste ese mismo comercio antes (misma clave que usan
+   las reglas: extractMerchantKey) y se muestra con su razón. Nunca
+   se aplica sola.
+   ============================================================ */
+let _detCtx = null;
+const merchKey = x => extractMerchantKey(x.descriptionRaw || x.description);
+
+// Índice comercio → cuántas veces aparece, para la etiqueta "N× antes" de cada fila
+function merchantIndex() {
+  const idx = {};
+  Object.values(state.months || {}).forEach(m => (m.movements || []).forEach(x => {
+    const k = merchKey(x); if (k) idx[k] = (idx[k] || 0) + 1;
+  }));
+  return idx;
+}
+
+function movHistory(mov) {
+  const key = merchKey(mov), out = [];
+  sortedMonths().forEach(m => (m.movements || []).forEach(x => {
+    if (x.id !== mov.id && key && merchKey(x) === key) out.push({ m, x });
+  }));
+  return { key, out };
+}
+
+// Sin historial exacto: buscar un comercio que empiece igual (COPEC APP / COPEC *COPEC ...)
+// Las pasarelas de pago no son el comercio: MERCADOPAGO*MOGASPORTS es Mogasports
+const PASARELAS = new Set(['MERCADOPAGO', 'MERPAGO', 'MP', 'PAYU', 'DP', 'FLOW', 'PAYPAL', 'SUMUP', 'GETNET', 'WEBPAY', 'KHIPU', 'TRANSBANK', 'PAGO']);
+const raizDe = k => (k.split(/\s+/).find(t => !PASARELAS.has(t)) || '');
+function parecidoA(mov) {
+  const key = merchKey(mov), raiz = raizDe(key);
+  if (raiz.length < 4) return null;
+  const porClave = {};
+  Object.values(state.months || {}).forEach(m => (m.movements || []).forEach(x => {
+    const k = merchKey(x);
+    if (!x.category || isAdjustment(x.category) || k === key || raizDe(k) !== raiz) return;
+    (porClave[k] = porClave[k] || {}); porClave[k][x.category] = (porClave[k][x.category] || 0) + 1;
+  }));
+  const L = Object.entries(porClave).map(([k, c]) => ({ k, n: Object.values(c).reduce((a, b) => a + b, 0), c }))
+                                    .sort((a, b) => b.n - a.n);
+  if (!L.length) return null;
+  const cat = Object.entries(L[0].c).sort((a, b) => b[1] - a[1])[0][0];
+  return { com: L[0].k, n: L[0].n, cat };
+}
+
+const catCorta = c => !c ? 'Sin categoría' : (parseCategory(c) ? parseCategory(c).sub : c);
+const catGrupo = c => { const p = parseCategory(c); return p && GROUPS[p.group] ? GROUPS[p.group].label : ''; };
+
+function openMovDetail(monthId, movId) {
+  const month = state.months[monthId];
+  const mov = month && month.movements.find(x => x.id === movId);
+  if (!mov) return;
+  _detCtx = { monthId, movId };
+  const { key, out } = movHistory(mov);
+  let h = `<div class="md-h"><div><div class="md-c">${escapeHtml(mov.description || '')}</div>
+      <div class="md-m">${mov.date ? fmtDate(mov.date) : '—'} · ${escapeHtml(month.label || monthId)}${
+        mov.person && mov.person !== (state.persons || [])[0] ? ' · asignado a ' + escapeHtml(mov.person) : ''}</div></div>
+      <div class="md-a">${fmtCLP(isReversa(mov) ? reversaAmount(mov) : mov.amount)}</div></div>`;
+
+  // Cuotas: cuánto llevas y cuánto falta, y en qué meses aparece
+  const cm = String(mov.cuotas || '').match(/^(\d+)\/(\d+)$/);
+  if (cm && +cm[2] > 1) {
+    const n = +cm[1], t = +cm[2];
+    const cadena = out.filter(({ x }) => {
+      const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/);
+      return c && +c[2] === t && Math.abs(x.amount - mov.amount) <= 1;
+    }).map(({ m, x }) => ({ mes: shortMonthLabel(m), n: +String(x.cuotas).split('/')[0] }));
+    cadena.push({ mes: shortMonthLabel(month), n, yo: true });
+    cadena.sort((a, b) => a.n - b.n);
+    h += `<div class="md-blk"><div class="md-bt">Compra en cuotas</div>
+      <div class="md-bv">Cuota ${n} de ${t} · ${fmtCLP(mov.amount)} al mes</div>
+      <div class="md-prog"><i style="width:${n / t * 100}%"></i></div>
+      <div class="md-br">Llevas ${fmtCLP(mov.amount * n)} pagados. ${n < t
+        ? `Te quedan <b>${fmtCLP(mov.amount * (t - n))}</b> en ${t - n} cuota${t - n > 1 ? 's' : ''}.` : 'Esta es la última.'}</div>
+      ${cadena.length > 1 ? `<div class="md-chain">${cadena.map(c =>
+        `<span class="${c.yo ? 'yo' : ''}">${c.n}/${t}<i>${escapeHtml(c.mes)}</i></span>`).join('')}</div>` : ''}</div>`;
+  }
+
+  // Sugerencia con su razón
+  const conCat = out.filter(({ x }) => x.category && !isAdjustment(x.category));
+  const cuenta = {};
+  conCat.forEach(({ x }) => { cuenta[x.category] = (cuenta[x.category] || 0) + 1; });
+  const ranking = Object.entries(cuenta).sort((a, b) => b[1] - a[1]);
+  if (ranking.length && !isAdjustment(mov.category)) {
+    const [sug, sn] = ranking[0], st = conCat.length, otras = ranking.slice(1);
+    const ya = mov.category === sug, dudosa = otras.length > 0;
+    const desde = conCat.length ? shortMonthLabel(conCat[0].m) : '';
+    h += `<div class="md-blk ${dudosa ? 'dud' : 'sug'}">
+      <div class="md-bt">${ya ? (dudosa ? 'Coincide, pero no siempre' : 'Coincide con tu historial') : 'Sugerencia'}</div>
+      <div class="md-bv">${escapeHtml(catCorta(sug))}<span> · ${escapeHtml(catGrupo(sug))}</span></div>
+      <div class="md-br">${sn === st
+        ? (st === 1 ? 'La otra vez que lo tuviste lo clasificaste así.' : `Las otras <b>${st}</b> veces que lo tuviste lo clasificaste así.`)
+        : `<b>${sn}</b> de ${st} veces lo clasificaste así. ${st - sn === 1 ? 'La otra' : 'Las otras ' + (st - sn)}: ${otras.map(([c, k]) => escapeHtml(catCorta(c)) + ' (' + k + ')').join(', ')}.`}
+        ${desde ? ` Lo tienes desde ${escapeHtml(desde)}.` : ''}</div>
+      ${ya ? '<div class="md-br ok">Ya está aplicada.</div>'
+          : `<div class="md-acts"><button class="primary" onclick="aplicarSugerencia('${sug.replace(/'/g, "\\'")}')">Aplicar</button>
+             <button class="ghost" onclick="closeMovDetail()">Dejarlo así</button></div>`}</div>`;
+  } else if (!mov.category) {
+    const par = parecidoA(mov);
+    h += par
+      ? `<div class="md-blk dud"><div class="md-bt">${out.length ? 'Nunca lo clasificaste' : 'No lo has tenido antes'}</div>
+         <div class="md-bv">¿Será ${escapeHtml(catCorta(par.cat))}?</div>
+         <div class="md-br">El nombre no calza con nada, pero se parece a <b>${escapeHtml(par.com)}</b>,
+           que tuviste ${par.n} veces y clasificaste como ${escapeHtml(catCorta(par.cat))}.</div>
+         <div class="md-acts"><button class="primary" onclick="aplicarSugerencia('${par.cat.replace(/'/g, "\\'")}')">Usar esa</button>
+           <button class="ghost" onclick="closeMovDetail()">No, es otra cosa</button></div></div>`
+      : out.length
+        ? `<div class="md-blk"><div class="md-bt">Nunca lo clasificaste</div>
+           <div class="md-br">Lo tuviste ${out.length} ${out.length === 1 ? 'vez' : 'veces'} más, siempre sin categoría. Clasifícalo una vez y se aplica a los demás.</div></div>`
+        : `<div class="md-blk"><div class="md-bt">Primera vez</div>
+           <div class="md-br">No hay nada parecido en tu historial. Clasifícalo una vez y la próxima te lo sugiero.</div></div>`;
+  }
+
+  h += `<div class="md-row"><span>Categoría</span><button class="ghost" onclick="closeMovDetail();openCatModal('${movId}','${monthId}')">${
+    escapeHtml(catCorta(mov.category))} ›</button></div>`;
+  if (mov.comment) h += `<div class="md-row"><span>Comentario</span><em>${escapeHtml(mov.comment)}</em></div>`;
+
+  if (out.length) {
+    const ult = out.slice(-6).reverse();
+    h += `<div class="md-bt" style="margin:16px 0 4px">Las últimas ${ult.length} de ${out.length} veces</div>` +
+      ult.map(({ m, x }) => `<div class="md-hl"><b>${escapeHtml(shortMonthLabel(m))}</b><span>${escapeHtml(catCorta(x.category))}</span><i>${fmtCLP(x.amount)}</i></div>` +
+        ((x.comment || x.userNote) ? `<div class="md-hn">“${escapeHtml(x.comment || x.userNote)}”</div>` : '')).join('');
+  }
+  h += `<div class="modal-actions"><button class="primary" onclick="closeMovDetail()">Cerrar</button></div>`;
+  document.getElementById('movDetBody').innerHTML = h;
+  document.getElementById('movDetModal').classList.add('visible');
+}
+
+function closeMovDetail() {
+  document.getElementById('movDetModal').classList.remove('visible');
+  _detCtx = null;
+}
+
+function aplicarSugerencia(cat) {
+  if (!_detCtx) return;
+  const { monthId, movId } = _detCtx;
+  const mov = state.months[monthId].movements.find(x => x.id === movId);
+  if (!mov) return;
+  mov.category = cat;
+  delete mov.autoUncertain;
+  // Si el comercio no tenía regla, la aprende, igual que al categorizar a mano
+  const k = merchKey(mov);
+  if (k && state.rules && !state.rules[k]) state.rules[k] = cat;
+  saveState();
+  renderAll();
+  openMovDetail(monthId, movId);
+  toast('✓ ' + catCorta(cat));
+}
+
+/* ============================================================
+   REGISTRO: bitácora de compras para cuadrar a fin de mes
+   ============================================================
+   Cada compra que anotas va a ROOT/{uid}/registro/{id}:
+     { monto, concepto, fecha 'YYYY-MM-DD', ts, estado, foto, movId?, monthId?, descartes[] }
+   estado: 'pend' (por cuadrar) · 'sd' (sin definir: no sé cuál fue) · 'ok' (cuadrado)
+   La foto va en receipts/reg_{id}, la misma colección de boletas.
+
+   Al cuadrar, el movimiento recibe regId, el concepto como comentario (si no
+   tenía) y una referencia a la foto (receiptRef). Nada se cuadra solo: la app
+   propone y tú confirmas.
+   ============================================================ */
+let REG = [], _regUnsub = null, _regError = null, _regFoto = null, _regFecha = null, _regAbierto = null;
+
+const regRef = (uid, id) => { const { db, doc } = window._fb; return doc(db, ROOT, uid, 'registro', id); };
+const hoyISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const diasEntre = (a, b) => Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
+const fmtDia = iso => { if (!iso) return '—'; const [y, m, d] = iso.split('-'); return `${+d} ${MONTH_NAMES[+m - 1].toLowerCase()}`; };
+const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function attachRegistro(uid) {
+  detachRegistro();
+  const { db, collection, onSnapshot } = window._fb;
+  _regUnsub = onSnapshot(collection(db, ROOT, uid, 'registro'), snap => {
+    _regError = null;
+    REG = [];
+    snap.forEach(d => REG.push(Object.assign({ id: d.id }, d.data())));
+    REG.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.ts || '').localeCompare(a.ts || ''));
+    renderRegistro();
+  }, err => {
+    console.error('registro:', err);
+    _regError = err && err.code === 'permission-denied' ? 'reglas' : 'red';
+    renderRegistro();
+  });
+}
+function detachRegistro() { if (_regUnsub) { try { _regUnsub(); } catch (e) {} } _regUnsub = null; REG = []; }
+
+async function guardarReg(e) {
+  const { setDoc } = window._fb;
+  const limpio = Object.fromEntries(Object.entries(e).filter(([k, v]) => k !== 'id' && v !== undefined));
+  await setDoc(regRef(_currentUser.uid, e.id), limpio);
+}
+
+/* ── Captura ── */
+function nuevoRegistro() {
+  if (!_currentUser) return toast('Inicia sesión primero');
+  if (_regError === 'reglas') return toast('⚠ Falta publicar la regla de Firestore del Registro');
+  _regFoto = null; _regFecha = hoyISO();
+  document.getElementById('regMonto').value = '';
+  document.getElementById('regConcepto').value = '';
+  const s = document.getElementById('regShot'); s.className = 'rg-shot'; s.textContent = '📷  Foto de la boleta (opcional)';
+  regPintaFecha(); regSugerir();
+  document.getElementById('regModal').classList.add('visible');
+  setTimeout(() => document.getElementById('regMonto').focus(), 150);
+}
+const cerrarRegistro = () => document.getElementById('regModal').classList.remove('visible');
+
+function regTomarFoto() {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*'; input.capture = 'environment'; input.style.display = 'none';
+  document.body.appendChild(input);
+  input.addEventListener('change', () => {
+    const f = input.files && input.files[0]; input.remove();
+    if (!f) return;
+    _regFoto = f;
+    const s = document.getElementById('regShot'); s.className = 'rg-shot has'; s.textContent = '✓ Boleta lista · toca para cambiarla';
+  });
+  input.click();
+}
+
+function regPintaFecha() {
+  const hoy = hoyISO(), ayer = new Date(Date.now() - 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  document.getElementById('regFechaTxt').textContent =
+    _regFecha === hoy ? 'Hoy, ' + fmtDia(hoy) : _regFecha === ayer ? 'Ayer, ' + fmtDia(ayer) : fmtDia(_regFecha);
+  document.getElementById('regFechaIn').value = _regFecha;
+}
+function regCambiarFecha() { const i = document.getElementById('regFechaIn'); i.style.display = 'block'; i.focus(); if (i.showPicker) try { i.showPicker(); } catch (e) {} }
+function regFechaElegida(v) { if (v) { _regFecha = v; regPintaFecha(); } document.getElementById('regFechaIn').style.display = 'none'; }
+function regFmtMonto(i) { const n = i.value.replace(/\D/g, ''); i.value = n ? Number(n).toLocaleString('es-CL') : ''; }
+
+// El concepto es texto libre, sugerido desde tu propio historial
+function regPool() {
+  const c = {}, add = (t, tipo, peso) => { t = String(t || '').trim(); if (t.length < 3 || t.length > 48) return;
+    const k = sinTilde(t); if (!c[k] || c[k].peso < peso) c[k] = { t, tipo, peso: (c[k] ? c[k].peso : 0) + peso }; else c[k].peso += peso; };
+  REG.forEach((e, i) => add(e.concepto, 'registro', 50 - Math.min(i, 40)));
+  Object.values(state.months || {}).forEach(m => (m.movements || []).forEach(x => {
+    if (isAdjustment(x.category) || x.amount <= 0) return;   // abonos y reversas no son compras
+    add(cleanMerchant(x.description), 'comercio', 1);
+    if (x.comment) add(x.comment, 'nota tuya', 2);
+  }));
+  return Object.values(c).sort((a, b) => b.peso - a.peso);
+}
+function regSugerir() {
+  const q = sinTilde(document.getElementById('regConcepto').value.trim());
+  const L = document.getElementById('regSugL'), C = document.getElementById('regSugC'), pool = regPool();
+  if (!q) {
+    L.innerHTML = '';
+    C.innerHTML = '<div class="rg-sk">LOS QUE MÁS REPITES</div>' +
+      pool.slice(0, 6).map(x => `<button onclick="regPoner(this)" data-t="${escapeHtml(x.t)}">${escapeHtml(x.t)}</button>`).join('');
+    return;
+  }
+  C.innerHTML = '';
+  const hit = pool.filter(x => sinTilde(x.t).includes(q)).slice(0, 6);
+  L.innerHTML = hit.length
+    ? hit.map(x => `<button onclick="regPoner(this)" data-t="${escapeHtml(x.t)}">${escapeHtml(x.t)}<small>${x.tipo}</small></button>`).join('')
+    : '<div class="rg-nuevo">Concepto nuevo: se guarda y te lo sugiero la próxima vez.</div>';
+}
+function regPoner(b) { document.getElementById('regConcepto').value = b.dataset.t; regSugerir(); }
+
+async function guardarRegistro() {
+  const monto = Number(document.getElementById('regMonto').value.replace(/\D/g, '')) || 0;
+  if (!monto) return toast('Pon el monto');
+  const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const e = { id, monto, concepto: document.getElementById('regConcepto').value.trim() || 'Sin concepto',
+              fecha: _regFecha || hoyISO(), ts: new Date().toISOString(), estado: 'pend', foto: false, descartes: [] };
+  const btn = document.getElementById('regGuardar'); btn.disabled = true; btn.textContent = 'Guardando…';
+  try {
+    if (_regFoto) {
+      const img = await compressImage(_regFoto);
+      const { setDoc } = window._fb;
+      await setDoc(receiptDocRef(_currentUser.uid, 'reg_' + id), { data: img.data, w: img.w, h: img.h, bytes: img.bytes, registro: id, updatedAt: e.ts });
+      e.foto = true;
+    }
+    await guardarReg(e);
+    cerrarRegistro();
+    toast(`✓ ${fmtCLP(monto)} · ${e.concepto}`);
+  } catch (err) {
+    console.error(err);
+    toast(err && err.code === 'permission-denied' ? '⚠ Falta publicar la regla de Firestore del Registro' : '⚠ No se pudo guardar, revisa la conexión');
+  } finally { btn.disabled = false; btn.textContent = 'Guardar'; }
+}
+
+/* ── Cuadre: proponer el cargo de la cartola que calza ── */
+function todosLosMovs() {
+  const out = [];
+  Object.values(state.months || {}).forEach(m => (m.movements || []).forEach(x => out.push({ m, x })));
+  return out;
+}
+// Calza si el monto es igual, o si es la primera cuota de una compra por ese total
+function calzaMonto(e, x) {
+  if (x.amount === e.monto) return true;
+  const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/);
+  return !!(c && +c[1] === 1 && +c[2] > 1 && Math.abs(x.amount * +c[2] - e.monto) <= +c[2]);
+}
+function candidatos(e, todos, usados) {
+  return todos.filter(({ x }) => !x.regId && !usados.has(x.id) && !isAdjustment(x.category) && x.date &&
+      !(e.descartes || []).includes(x.id) && calzaMonto(e, x) && diasEntre(x.date, e.fecha) <= 5)
+    .sort((a, b) => diasEntre(a.x.date, e.fecha) - diasEntre(b.x.date, e.fecha));
+}
+function propuestas() {
+  const todos = todosLosMovs(), usados = new Set(), out = [];
+  REG.filter(e => e.estado === 'pend').slice().reverse().forEach(e => {
+    const c = candidatos(e, todos, usados);
+    if (c.length) { usados.add(c[0].x.id); out.push({ e, m: c[0].m, x: c[0].x, otros: c.length - 1 }); }
+  });
+  return out;
+}
+
+async function cuadrar(regId, monthId, movId) {
+  const e = REG.find(r => r.id === regId), m = state.months[monthId];
+  const x = m && m.movements.find(v => v.id === movId);
+  if (!e || !x) return;
+  e.prevComment = x.comment || '';
+  x.regId = e.id;
+  if (e.concepto && e.concepto !== 'Sin concepto') {
+    if (!x.comment) x.comment = e.concepto;
+    else if (!x.comment.includes(e.concepto)) x.comment = x.comment + ' · ' + e.concepto;
+  }
+  if (e.foto && !x.hasReceipt) { x.receiptRef = 'reg_' + e.id; x.hasReceipt = true; }
+  Object.assign(e, { estado: 'ok', movId, monthId });
+  saveState();
+  try { await guardarReg(e); } catch (err) { console.error(err); toast('⚠ No se pudo guardar el cuadre'); }
+  renderAll(); renderRegistro();
+  toast(`✓ Cuadrado con ${x.description}`);
+}
+async function descartar(regId, movId) {
+  const e = REG.find(r => r.id === regId); if (!e) return;
+  e.descartes = (e.descartes || []).concat([movId]);
+  try { await guardarReg(e); } catch (err) { console.error(err); }
+  renderRegistro();
+}
+async function deshacerCuadre(regId) {
+  const e = REG.find(r => r.id === regId); if (!e || e.estado !== 'ok') return;
+  const m = state.months[e.monthId], x = m && m.movements.find(v => v.id === e.movId);
+  if (x) {
+    delete x.regId;
+    x.comment = e.prevComment || '';
+    if (x.receiptRef === 'reg_' + e.id) { delete x.receiptRef; x.hasReceipt = false; }
+    saveState();
+  }
+  Object.assign(e, { estado: 'pend', movId: null, monthId: null });
+  delete e.prevComment;
+  try { await guardarReg(e); } catch (err) { console.error(err); }
+  cerrarRegDet(); renderAll(); renderRegistro();
+}
+async function marcarSD(regId) {
+  const e = REG.find(r => r.id === regId); if (!e || e.estado === 'ok') return;
+  e.estado = e.estado === 'sd' ? 'pend' : 'sd';
+  try { await guardarReg(e); } catch (err) { console.error(err); }
+  if (_regAbierto === regId) abrirRegDet(regId);
+  renderRegistro();
+}
+async function borrarRegistro(regId) {
+  const e = REG.find(r => r.id === regId); if (!e) return;
+  if (!confirm('¿Borrar este registro?')) return;
+  if (e.estado === 'ok') await deshacerCuadre(regId);
+  const { deleteDoc } = window._fb;
+  try {
+    if (e.foto) await deleteDoc(receiptDocRef(_currentUser.uid, 'reg_' + e.id));
+    await deleteDoc(regRef(_currentUser.uid, e.id));
+  } catch (err) { console.error(err); toast('⚠ No se pudo borrar'); return; }
+  cerrarRegDet();
+}
+
+/* ── Ficha de un registro ── */
+function abrirRegDet(regId) {
+  const e = REG.find(r => r.id === regId); if (!e) return;
+  _regAbierto = regId;
+  let h = `<div class="md-h"><div><div class="md-c">${escapeHtml(e.concepto)}</div><div class="md-m">${fmtDia(e.fecha)}</div></div>
+    <div class="md-a">${fmtCLP(e.monto)}</div></div>`;
+  if (e.foto) h += `<div class="rg-fotobox" id="regFotoBox">Cargando boleta…</div>`;
+  if (e.estado === 'ok') {
+    const m = state.months[e.monthId], x = m && m.movements.find(v => v.id === e.movId);
+    h += `<div class="md-blk sug"><div class="md-bt">Cuadrado</div>
+      <div class="md-bv">${x ? escapeHtml(x.description) : 'Movimiento ya no existe'}</div>
+      <div class="md-br">${x ? `${fmtDate(x.date)} · ${escapeHtml(m.label || e.monthId)} · ${fmtCLP(x.amount)}` : ''}</div>
+      <div class="md-acts">${x ? `<button class="ghost" onclick="cerrarRegDet();switchTab('movs');openMovDetail('${e.monthId}','${e.movId}')">Ver movimiento</button>` : ''}
+        <button class="ghost" onclick="deshacerCuadre('${e.id}')">Deshacer cuadre</button></div></div>`;
+  } else {
+    const todos = todosLosMovs();
+    const cerca = todos.filter(({ x }) => !x.regId && !isAdjustment(x.category) && x.date && diasEntre(x.date, e.fecha) <= 10)
+      .sort((a, b) => Math.abs(a.x.amount - e.monto) - Math.abs(b.x.amount - e.monto)).slice(0, 6);
+    h += `<div class="md-blk ${e.estado === 'sd' ? '' : 'dud'}"><div class="md-bt">${e.estado === 'sd' ? 'Sin definir' : 'Por cuadrar'}</div>
+      <div class="md-br">${e.estado === 'sd' ? 'Marcaste que no sabes a qué cargo corresponde. No entra al cuadre automático.'
+        : 'Cuando cargues la cartola te propongo el cargo que calce. También puedes elegirlo tú abajo.'}</div>
+      <div class="md-acts"><button class="ghost" onclick="marcarSD('${e.id}')">${e.estado === 'sd' ? 'Ya me acordé' : 'No sé cuál fue'}</button></div></div>`;
+    if (cerca.length) h += `<div class="md-bt" style="margin:14px 0 4px">Cargos cerca de esa fecha</div>` +
+      cerca.map(({ m, x }) => `<button class="rg-cand" onclick="cuadrar('${e.id}','${m.id}','${x.id}');cerrarRegDet()">
+        <span><b>${escapeHtml(x.description)}</b><i>${fmtDate(x.date)} · ${escapeHtml(m.label || m.id)}</i></span>
+        <span class="${x.amount === e.monto ? 'rg-eq' : ''}">${fmtCLP(x.amount)}</span></button>`).join('');
+  }
+  h += `<div class="modal-actions"><button class="danger ghost" onclick="borrarRegistro('${e.id}')">Borrar</button>
+    <button class="primary" onclick="cerrarRegDet()">Cerrar</button></div>`;
+  document.getElementById('regDetBody').innerHTML = h;
+  document.getElementById('regDetModal').classList.add('visible');
+  if (e.foto) {
+    const { getDoc } = window._fb;
+    getDoc(receiptDocRef(_currentUser.uid, 'reg_' + e.id)).then(s => {
+      const b = document.getElementById('regFotoBox'); if (!b) return;
+      b.innerHTML = s.exists() ? `<img src="${s.data().data}" alt="Boleta">` : 'La foto ya no está guardada';
+    }).catch(() => { const b = document.getElementById('regFotoBox'); if (b) b.textContent = 'No pude cargar la foto'; });
+  }
+}
+function cerrarRegDet() { document.getElementById('regDetModal').classList.remove('visible'); _regAbierto = null; }
+
+/* ── Pestaña ── */
+function renderRegistro() {
+  const pend = REG.filter(e => e.estado === 'pend').length;
+  ['regBadge', 'regBadgeNav'].forEach(id => { const b = document.getElementById(id); if (b) { b.textContent = pend; b.style.display = pend ? '' : 'none'; } });
+  const cont = document.getElementById('regContenido'); if (!cont) return;
+
+  const aviso = document.getElementById('regAviso');
+  aviso.style.display = _regError ? '' : 'none';
+  aviso.innerHTML = _regError === 'reglas'
+    ? '<b>Falta un paso en Firebase.</b> El Registro necesita una regla nueva de Firestore. Está en el archivo <code>firestore.rules</code> y en <code>REVISAR.md</code>.'
+    : 'No pude cargar el Registro. Revisa la conexión.';
+
+  const tot = REG.reduce((s, e) => s + e.monto, 0), ok = REG.filter(e => e.estado === 'ok').length, sd = REG.filter(e => e.estado === 'sd').length;
+  document.getElementById('regCuadre').innerHTML =
+    `<div><b>REGISTRADO</b><strong>${fmtCLP(tot)}</strong><small>${REG.length} ${REG.length === 1 ? 'compra' : 'compras'}</small></div>` +
+    `<div class="p"><b>POR CUADRAR</b><strong>${pend}</strong><small>${ok} cuadradas</small></div>` +
+    (sd ? `<div><b>SIN DEFINIR</b><strong style="color:var(--text-3)">${sd}</strong><small>no sé cuál fue</small></div>` : '');
+
+  const P = propuestas();
+  const pc = document.getElementById('regPropCard');
+  pc.style.display = P.length ? '' : 'none';
+  document.getElementById('regProp').innerHTML = P.map(({ e, m, x, otros }) => `
+    <div class="rg-par">
+      <div class="rg-par-l"><b>${escapeHtml(e.concepto)}</b><i>${fmtDia(e.fecha)} · ${fmtCLP(e.monto)}</i></div>
+      <div class="rg-par-arrow">↔</div>
+      <div class="rg-par-r"><b>${escapeHtml(x.description)}</b><i>${fmtDate(x.date)} · ${fmtCLP(x.amount)}${otros ? ` · ${otros} más posibles` : ''}</i></div>
+      <div class="rg-par-a"><button class="primary" onclick="cuadrar('${e.id}','${m.id}','${x.id}')">Confirmar</button>
+        <button class="ghost" onclick="descartar('${e.id}','${x.id}')">No es</button></div>
+    </div>`).join('');
+
+  // Cargos del último mes que no tienen registro: los que probablemente no recuerdas
+  const ult = sortedMonths().slice(-1)[0];
+  const sinReg = ult ? ult.movements.filter(x => !x.regId && !isAdjustment(x.category) && !x.excluded) : [];
+  document.getElementById('regUlt').textContent = ult && REG.length
+    ? `${shortMonthLabel(ult)}: ${ult.movements.filter(x => x.regId).length} de ${sinReg.length + ult.movements.filter(x => x.regId).length} cargos tienen registro tuyo.` : '';
+
+  const L = document.getElementById('regLista');
+  if (!REG.length) {
+    L.innerHTML = `<div class="rg-vacio">Todavía no registras nada. Cuando compres algo, toca el botón de arriba: foto, monto y concepto.</div>`;
+    return;
+  }
+  const porMes = {};
+  REG.forEach(e => { const k = (e.fecha || '').slice(0, 7); (porMes[k] = porMes[k] || []).push(e); });
+  L.innerHTML = Object.entries(porMes).map(([k, es]) => {
+    const [y, mm] = k.split('-');
+    return `<div class="rg-mes">${MONTH_NAMES[+mm - 1]} ${y}<span>${fmtCLP(es.reduce((s, e) => s + e.monto, 0))}</span></div>` +
+      es.map(e => `<div class="rg-it" onclick="abrirRegDet('${e.id}')">
+        <div class="rg-th">${e.foto ? '🧾' : '—'}</div>
+        <div class="rg-b"><div class="rg-1"><span>${escapeHtml(e.concepto)}</span><span class="rg-m">${fmtCLP(e.monto)}</span></div>
+        <div class="rg-2"><span class="rg-d">${fmtDia(e.fecha)}</span>
+          <span class="rg-tag ${e.estado}">${e.estado === 'ok' ? '✓ cuadrado' : e.estado === 'sd' ? 'sin definir' : 'por cuadrar'}</span>
+          ${e.estado === 'ok' ? '' : `<button class="rg-mini" onclick="event.stopPropagation();marcarSD('${e.id}')">${e.estado === 'sd' ? 'ya me acordé' : 'no sé cuál fue'}</button>`}
+        </div></div></div>`).join('');
+  }).join('');
 }
 
 /* ============================================================
