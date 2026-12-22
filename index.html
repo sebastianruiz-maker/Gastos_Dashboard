@@ -152,9 +152,11 @@
     <div class="tab-content active" id="tab-resumen">
     <!-- Filtro fijo de período -->
     <div class="period-bar" id="periodBar" style="display:none">
-      <div class="period-years" id="periodYears"></div>
+      <div class="period-top">
+        <div class="period-years" id="periodYears"></div>
+        <div class="period-summary" id="periodSummary"></div>
+      </div>
       <div class="period-months" id="periodMonths"></div>
-      <div class="period-summary" id="periodSummary"></div>
     </div>
 
     <div id="resumenV2" style="display:none">
@@ -175,12 +177,12 @@
 
       <div class="r2-g2">
       <div class="card r2-card">
-        <div class="card-h"><div class="card-title">En qué se divide</div><div class="card-sub">Toca para filtrar</div></div>
+        <div class="card-h"><div class="card-title">En qué se divide</div><div class="card-sub">Toca para abrir</div></div>
         <div id="r2Ejes"></div>
       </div>
 
       <div class="card r2-card" id="r2CobrarCard" style="display:none">
-        <div class="card-h"><div class="card-title">Por cobrar</div><div class="card-sub">Asignado a otros</div></div>
+        <div class="card-h"><div class="card-title">Por cobrar</div><div class="card-sub">Toca para ver cargos</div></div>
         <div id="r2Cobrar"></div>
       </div>
       </div>
@@ -209,6 +211,7 @@
   <div class="tab-content" id="tab-registro">
     <div id="regContenido">
       <div class="rg-aviso" id="regAviso" style="display:none"></div>
+      <div class="rg-cols"><div class="rg-side">
       <button class="rg-shoot" onclick="nuevoRegistro()">
         <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
         <span>Registrar una compra</span>
@@ -216,6 +219,7 @@
       <div class="rg-note">Foto, monto y concepto. La fecha se pone sola.</div>
       <div class="rg-cuad" id="regCuadre"></div>
       <div class="rg-note" id="regUlt"></div>
+      </div><div class="rg-main">
       <div class="card r2-card" id="regPropCard" style="display:none">
         <div class="card-h"><div class="card-title">Calzan con la cartola</div><div class="card-sub">Confirma o descarta</div></div>
         <div id="regProp"></div>
@@ -224,6 +228,7 @@
         <div class="card-h"><div class="card-title">Tus registros</div><div class="card-sub">Toca uno para verlo</div></div>
         <div id="regLista"></div>
       </div>
+      </div></div>
     </div>
   </div>
 
@@ -418,6 +423,7 @@
     <div class="rg-shot" id="regShot" onclick="regTomarFoto()">📷  Foto de la boleta (opcional)</div>
     <label class="rg-lbl" for="regMonto">Monto</label>
     <div class="rg-amt"><span>$</span><input id="regMonto" inputmode="numeric" placeholder="0" oninput="regFmtMonto(this)" autocomplete="off"></div>
+    <div class="rg-calces" id="regCalce"></div>
     <label class="rg-lbl" for="regConcepto">Concepto</label>
     <input id="regConcepto" class="rg-fld" placeholder="Escribe o elige de abajo" oninput="regSugerir()" autocomplete="off">
     <div class="rg-sug" id="regSugL"></div>
