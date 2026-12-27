@@ -697,6 +697,7 @@ function normalizeLoadedState() {
   if (!state.months) state.months = {};
   if (!state.savings) state.savings = { plan: {}, goals: [], payments: {} };
   if (!state.savings.payments) state.savings.payments = {};
+  if (!Array.isArray(state.prestamos)) state.prestamos = [];
   if (state.version !== 2) migrateFromV1(state);
   ensureUiState();
 }
@@ -787,6 +788,7 @@ function buildFreshState(wizardData) {
   s.persons = wizardData.persons || ['YO', 'OTRO'];
   s.dashName = wizardData.dashName || 'Mi Dashboard';
   s.currency = wizardData.currency || 'CLP';
+  s.prestamos = [];
   s.savings = { plan: { usdRate: null, year: new Date().getFullYear() }, goals: [], payments: {} };
   return s;
 }
@@ -2174,6 +2176,7 @@ function renderAll() {
 
   // El módulo de ahorro funciona sin gastos cargados
   renderSavings();
+  renderPrestamos();
 
   if (!hasData) {
     document.getElementById('uncatBadge').style.display = 'none';
@@ -4740,6 +4743,7 @@ function importData(event) {
       if (!confirm(`Este respaldo${extra.fecha ? ' del ' + new Date(extra.fecha).toLocaleDateString('es-CL') : ''} trae ${nm} ${nm === 1 ? 'mes' : 'meses'}${
         reg ? `, ${reg.length} ${reg.length === 1 ? 'compra' : 'compras'} del Registro y ${fotos.length} ${fotos.length === 1 ? 'foto' : 'fotos'}` : ' (es antiguo: no trae el Registro)'}.\n\n` +
         `Reemplaza tus movimientos actuales. Las compras que tengas en el Registro y no estén en el archivo se conservan.\n\n¿Seguir?`)) return;
+      if (!Array.isArray(imported.prestamos)) imported.prestamos = PRE();
       state = imported;
       normalizeLoadedState();
       migrateTaxonomy(state);
@@ -5652,6 +5656,167 @@ function renderRegistro() {
 }
 
 /* ============================================================
+   PRÉSTAMOS: plata que prestaste o te prestaron, fuera de la tarjeta
+   ============================================================
+   Vive en state.prestamos (documento principal, sin regla nueva):
+     { id, dir: 'di'|'debo', persona, monto, fecha, motivo,
+       abonos: [{ id, monto, fecha }], perdon?: { monto, fecha } }
+   No toca los gastos ni el Resumen. Lo que otros te deben por cargos de la
+   tarjeta es otra cosa: está en "Por cobrar".
+   ============================================================ */
+let _preNuevoDir = 'di', _preAbId = null, _preAbierto = null, _preVerListos = false;
+const PRE = () => state.prestamos || [];
+const prePorId = id => PRE().find(p => p.id === id);
+const preAbonado = p => (p.abonos || []).reduce((s, x) => s + x.monto, 0);
+const prePend = p => Math.max(0, p.monto - preAbonado(p) - (p.perdon ? p.perdon.monto : 0));
+const leerMonto = id => Number(document.getElementById(id).value.replace(/\D/g, '')) || 0;
+function fmtInput(el) { const n = el.value.replace(/\D/g, ''); el.value = n ? Number(n).toLocaleString('es-CL') : ''; }
+function haceDias(iso) {
+  const d = Math.round((new Date(hoyISO() + 'T12:00:00') - new Date(iso + 'T12:00:00')) / 86400000);
+  return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : d < 60 ? `hace ${d} días` : `hace ${Math.round(d / 30)} meses`;
+}
+function preGuardar() { saveState(); renderPrestamos(); }
+
+function renderPrestamos() {
+  const L = document.getElementById('preLista'); if (!L) return;
+  const viv = PRE().filter(p => prePend(p) > 0), listos = PRE().filter(p => prePend(p) === 0);
+  const suma = dir => viv.filter(p => p.dir === dir).reduce((s, p) => s + prePend(p), 0);
+  const gente = dir => new Set(viv.filter(p => p.dir === dir).map(p => sinTilde(p.persona))).size;
+  const te = suma('di'), debo = suma('debo'), caja = (t, v, s, c) => `<div class="${c}"><b>${t}</b><strong>${v}</strong><small>${s}</small></div>`;
+  document.getElementById('preStats').innerHTML = !PRE().length ? '' :
+    caja('TE DEBEN', fmtCLP(te), te ? `${gente('di')} ${gente('di') === 1 ? 'persona' : 'personas'}` : 'nadie', 'p') +
+    (PRE().some(p => p.dir === 'debo') ? caja('DEBES', fmtCLP(debo), debo ? `a ${gente('debo')} ${gente('debo') === 1 ? 'persona' : 'personas'}` : 'nada', '')
+      : caja('YA TE DEVOLVIERON', fmtCLP(PRE().reduce((s, p) => s + preAbonado(p), 0)), 'en total', ''));
+
+  if (!listos.length) _preVerListos = false;
+  document.getElementById('preTit').textContent = _preVerListos ? 'Saldados' : 'Pendientes';
+  const ult = p => (p.abonos || []).reduce((s, x) => x.fecha > s ? x.fecha : s, '');
+  const ver = (_preVerListos ? listos : viv).slice().sort((x, y) => (x.fecha || '').localeCompare(y.fecha || ''));
+  L.innerHTML = (ver.map(p => {
+    const pend = prePend(p), ab = preAbonado(p), u = ult(p);
+    return `<div class="pre"><button class="pre-b" onclick="abrirPrestamo('${p.id}')">
+        <span class="pre-n">${escapeHtml(p.persona)}${p.motivo ? `<small>${escapeHtml(p.motivo)}</small>` : ''}</span>
+        <span class="pre-v">${pend ? fmtCLP(pend) : '<i class="cob-ok">✓ Saldado</i>'}</span>
+        <span class="tc-bar"><i style="width:${Math.min(100, ab / p.monto * 100).toFixed(1)}%;background:var(--green)"></i></span>
+        <span class="pre-s">${p.dir === 'debo' ? 'Le debes. Te prestó' : 'Prestaste'} ${fmtCLP(p.monto)} ${haceDias(p.fecha)}${
+          pend ? (u ? ` · último abono ${haceDias(u)}` : ' · sin abonos') : p.perdon ? ` · perdonado ${fmtCLP(p.perdon.monto)}` : ''}</span></button>
+      ${pend ? `<button class="ghost pre-ab" onclick="abrirAbono('${p.id}')">Abono</button>` : ''}</div>`;
+  }).join('') || `<div class="rg-vacio">${PRE().length ? 'Todo saldado.' : 'Cuando prestes plata, anótalo acá al tiro: quién y cuánto. Después vas sumando los abonos hasta recuperarla.'}</div>`) +
+    (listos.length ? `<div class="rg-pie"><button class="r2-link" onclick="_preVerListos=!_preVerListos;renderPrestamos()">${
+      _preVerListos ? '‹ Volver a pendientes' : `Ver ${listos.length} ${listos.length === 1 ? 'saldado' : 'saldados'}`}</button></div>` : '');
+
+  const tarjeta = Object.values(deudasDe(sortedMonths())).reduce((s, D) => s + Math.max(0, sumar(D, 'pend')), 0);
+  document.getElementById('preTarjeta').innerHTML = tarjeta
+    ? `Aparte, hay ${fmtCLP(tarjeta)} por cobrar de cargos de la tarjeta. <button class="r2-link" onclick="switchTab('resumen');selectAllMonths();setTimeout(()=>document.getElementById('r2CobrarCard').scrollIntoView({behavior:'smooth',block:'center'}),350)">Ver</button>` : '';
+}
+
+/* ── Nuevo ── */
+function nuevoPrestamo() {
+  ['preQuien', 'preMonto', 'preMotivo'].forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('preFecha').value = hoyISO();
+  preDir('di');
+  const yo = (state.persons || [])[0], vistos = new Set(), gente = [];
+  PRE().slice().reverse().map(p => p.persona).concat((state.persons || []).filter(p => p !== yo && p !== 'OTROS'))
+    .forEach(p => { const k = sinTilde(p); if (!vistos.has(k)) { vistos.add(k); gente.push(p); } });
+  document.getElementById('preChips').innerHTML = gente.slice(0, 6).map(p => `<button data-t="${escapeHtml(p)}" onclick="document.getElementById('preQuien').value=this.dataset.t">${escapeHtml(p)}</button>`).join('');
+  document.getElementById('preModal').classList.add('visible');
+  setTimeout(() => document.getElementById('preQuien').focus(), 150);
+}
+function preDir(d) {
+  _preNuevoDir = d;
+  document.querySelectorAll('#preDir button').forEach(b => { const on = b.dataset.d === d; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  document.getElementById('preQuienL').textContent = d === 'di' ? 'A quién' : 'Quién te prestó';
+}
+function guardarPrestamo() {
+  const persona = document.getElementById('preQuien').value.trim(), monto = leerMonto('preMonto');
+  if (!persona) return toast('Falta la persona');
+  if (!monto) return toast('Pon el monto');
+  if (!Array.isArray(state.prestamos)) state.prestamos = [];
+  state.prestamos.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), dir: _preNuevoDir, persona, monto,
+    fecha: document.getElementById('preFecha').value || hoyISO(), motivo: document.getElementById('preMotivo').value.trim(), abonos: [] });
+  closeModal('preModal'); _preVerListos = false; preGuardar();
+  toast(_preNuevoDir === 'di' ? `✓ ${persona} te debe ${fmtCLP(monto)}` : `✓ Le debes ${fmtCLP(monto)} a ${persona}`);
+}
+
+/* ── Abono ── */
+function abrirAbono(id) {
+  const p = prePorId(id); if (!p) return;
+  _preAbId = id;
+  document.getElementById('abTit').textContent = p.dir === 'debo' ? `Abono a ${p.persona}` : `Abono de ${p.persona}`;
+  document.getElementById('abMonto').value = '';
+  document.getElementById('abFecha').value = hoyISO();
+  const pend = prePend(p);
+  document.getElementById('abChips').innerHTML = `<button onclick="abPoner(${pend})">Todo, ${fmtCLP(pend)}</button><button onclick="abPoner(${Math.round(pend / 2)})">La mitad, ${fmtCLP(Math.round(pend / 2))}</button>`;
+  abPintar();
+  document.getElementById('abModal').classList.add('visible');
+  setTimeout(() => document.getElementById('abMonto').focus(), 150);
+}
+function abPoner(n) { document.getElementById('abMonto').value = n.toLocaleString('es-CL'); abPintar(); }
+function abPintar() {
+  const p = prePorId(_preAbId); if (!p) return;
+  const v = leerMonto('abMonto'), pend = prePend(p), n = document.getElementById('abNota');
+  n.className = 'cob-nota ' + (v > pend ? 'mal' : v === pend ? 'ok' : '');
+  n.textContent = !v ? `Faltan ${fmtCLP(pend)}.` : v > pend ? `Es más de lo que falta (${fmtCLP(pend)}).` : v === pend ? 'Con esto queda saldado.' : `Después de esto faltan ${fmtCLP(pend - v)}.`;
+  document.getElementById('abGuardar').disabled = !v || v > pend;
+}
+function guardarAbono() {
+  const p = prePorId(_preAbId), v = leerMonto('abMonto');
+  if (!p || !v || v > prePend(p)) return;
+  (p.abonos = p.abonos || []).push({ id: 'a' + Date.now().toString(36), monto: v, fecha: document.getElementById('abFecha').value || hoyISO() });
+  closeModal('abModal'); preGuardar();
+  if (_preAbierto === p.id) abrirPrestamo(p.id);
+  toast(prePend(p) ? `✓ Abono de ${fmtCLP(v)}. Faltan ${fmtCLP(prePend(p))}` : `✓ ${p.persona}: saldado`);
+}
+
+/* ── Ficha ── */
+function abrirPrestamo(id) {
+  const p = prePorId(id); if (!p) return;
+  _preAbierto = id;
+  const pend = prePend(p), ab = (p.abonos || []).slice().sort((x, y) => (y.fecha || '').localeCompare(x.fecha || ''));
+  const campo = (k, l, val, extra) => `<div class="md-row"><label for="pe_${k}">${l}</label><input class="md-date" id="pe_${k}" value="${escapeHtml(val)}" ${extra || ''} autocomplete="off" onchange="editarPrestamo('${id}','${k}',this)"></div>`;
+  document.getElementById('preDetBody').innerHTML = `<div class="md-h"><div><div class="md-c">${escapeHtml(p.persona)}</div>
+      <div class="md-m">${p.dir === 'debo' ? 'Le debes' : 'Te debe'}</div></div><div class="md-a">${fmtCLP(pend)}</div></div>
+    ${pend ? `<button class="primary cob-btn" style="margin-bottom:14px" onclick="abrirAbono('${id}')">Anotar abono</button>` : ''}
+    ${campo('persona', 'Persona', p.persona)}${campo('monto', 'Monto', Number(p.monto).toLocaleString('es-CL'), 'inputmode="numeric"')}
+    ${campo('motivo', 'Motivo', p.motivo || '', 'placeholder="Opcional"')}${campo('fecha', 'Fecha', p.fecha || '', 'type="date"')}
+    <div class="md-bt" style="margin:18px 0 2px">Abonos</div>
+    ${ab.map(x => `<div class="r2-row pre-a"><span><em>${fmtDia(x.fecha)}</em></span><span class="r2-axa">${fmtCLP(x.monto)}</span><button class="r2-link" onclick="borrarAbono('${id}','${x.id}')">Quitar</button></div>`).join('') || '<div class="r2-axd">Ninguno todavía.</div>'}
+    ${p.perdon ? `<div class="r2-row pre-a"><span><em>${fmtDia(p.perdon.fecha)}</em>${p.dir === 'debo' ? 'Te perdonaron' : 'Perdonaste'}</span><span class="r2-axa">${fmtCLP(p.perdon.monto)}</span><button class="r2-link" onclick="perdonarPrestamo('${id}')">Quitar</button></div>` : ''}
+    ${pend ? `<button class="ghost cob-btn" onclick="perdonarPrestamo('${id}')">${p.dir === 'debo' ? 'Cerrar, me perdonaron' : 'Cerrar y perdonar'} ${fmtCLP(pend)}</button>` : ''}
+    <div class="modal-actions"><button class="danger ghost" onclick="borrarPrestamo('${id}')">Borrar</button><button class="primary" onclick="cerrarPrestamo()">Cerrar</button></div>`;
+  document.getElementById('preDetModal').classList.add('visible');
+}
+function cerrarPrestamo() { closeModal('preDetModal'); _preAbierto = null; }
+function editarPrestamo(id, k, el) {
+  const p = prePorId(id); if (!p) return;
+  const v = k === 'monto' ? Number(el.value.replace(/\D/g, '')) || 0 : el.value.trim();
+  const volver = () => { el.value = k === 'monto' ? Number(p.monto).toLocaleString('es-CL') : p[k] || ''; };
+  if (!v && k !== 'motivo') return volver();
+  if (k === 'monto' && v < p.monto - prePend(p)) { volver(); return toast(`Ya hay ${fmtCLP(p.monto - prePend(p))} abonados`); }
+  if (v === p[k]) return;
+  p[k] = v; preGuardar();
+  if (k !== 'fecha') abrirPrestamo(id);   // con la fecha no se redibuja: cerraría el selector del iPhone
+}
+function borrarAbono(id, aid) {
+  const p = prePorId(id); if (!p || !confirm('¿Quitar este abono?')) return;
+  p.abonos = (p.abonos || []).filter(x => x.id !== aid); preGuardar(); abrirPrestamo(id);
+}
+function perdonarPrestamo(id) {
+  const p = prePorId(id); if (!p) return;
+  if (p.perdon) delete p.perdon;
+  else {
+    const pend = prePend(p);
+    if (!confirm(p.dir === 'debo' ? `¿Cerrar este préstamo? Quedan perdonados los ${fmtCLP(pend)} que debías.` : `¿Cerrar este préstamo y perdonar los ${fmtCLP(pend)} que faltan?`)) return;
+    p.perdon = { monto: pend, fecha: hoyISO() };
+  }
+  preGuardar(); abrirPrestamo(id);
+}
+function borrarPrestamo(id) {
+  if (!confirm('¿Borrar este préstamo y sus abonos?')) return;
+  state.prestamos = PRE().filter(p => p.id !== id); cerrarPrestamo(); preGuardar();
+}
+
+/* ============================================================
    THEME
    ============================================================ */
 /* ============================================================
@@ -5699,8 +5864,9 @@ function switchTab(tabId) {
 }
 
 function syncBottomNav(tabId) {
+  // En el celular, Ahorro vive dentro de "Más"
   document.querySelectorAll('.bottom-nav-item').forEach(b => {
-    b.classList.toggle('active', b.dataset.tab === tabId);
+    b.classList.toggle('active', b.dataset.tab === (tabId === 'savings' ? '_actions' : tabId));
   });
 }
 
