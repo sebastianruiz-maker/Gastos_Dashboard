@@ -1022,6 +1022,9 @@ function setSelectedMonths(ids) {
   state.ui.selectedMonths = ids.slice();
   saveState();
   renderResumen();
+  // Movimientos muestra un mes a la vez: sigue al filtro cuando elegiste uno solo
+  const ms = document.getElementById('monthSelect');
+  if (ids.length === 1 && ms && state.months[ids[0]] && ms.value !== ids[0]) { ms.value = ids[0]; renderMonth(); renderUncategorized(); }
 }
 
 function toggleMonthChip(id) {
@@ -1077,46 +1080,50 @@ function buildPeriod(months) {
   };
 }
 
+/* ── Filtro de período: un botón que se despliega, siempre fijo arriba ── */
+let _pbVarios = false;
+const nombreMes = m => (m.monthNum != null && m.year ? shortMonthLabel({ ...m, bank: '' }).charAt(0) + shortMonthLabel({ ...m, bank: '' }).slice(1, 3).toLowerCase() + ' ' + m.year : m.label || m.id) + (m.bank === 'falabella' ? ' · F' : '');
+function etiquetaPeriodo() {
+  const all = sortedMonths(), sel = selectedMonths();
+  if (sel.length === 1) return nombreMes(sel[0]);
+  if (sel.length === all.length) return 'Todo';
+  const y = sel[0].year;
+  return sel.every(m => m.year === y) && sel.length === all.filter(m => m.year === y).length ? String(y) : sel.length + ' meses';
+}
+function moverMes(d) {
+  const all = sortedMonths(), sel = selectedMonths(), i = all.findIndex(m => m.id === sel[sel.length - 1].id) + (sel.length === 1 ? d : 0);
+  if (all[i]) setSelectedMonths([all[i].id]);
+}
+function abrirPeriodo(si) {
+  const p = document.getElementById('pbPanel');
+  p.hidden = si === undefined ? !p.hidden : !si;
+  document.getElementById('pbSel').setAttribute('aria-expanded', !p.hidden);
+}
+function elegirMes(id) { if (_pbVarios) toggleMonthChip(id); else { setSelectedMonths([id]); abrirPeriodo(false); } }
+document.addEventListener('click', e => { const b = document.getElementById('periodBar'); if (b && !b.contains(e.target) && e.target.isConnected) abrirPeriodo(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('pbPanel').hidden) abrirPeriodo(false); });
+
 function renderPeriodBar() {
   const bar = document.getElementById('periodBar');
   if (!bar) return;
   const all = sortedMonths();
   if (!all.length) { bar.style.display = 'none'; return; }
   bar.style.display = 'block';
-
-  const sel = new Set(selectedMonths().map(m => m.id));
-  const years = [...new Set(all.map(m => m.year).filter(Boolean))].sort();
-
-  const esAnio = y => {
-    const ids = all.filter(m => m.year === y).map(m => m.id);
-    return ids.length === sel.size && ids.every(id => sel.has(id));
-  };
-
-  document.getElementById('periodYears').innerHTML =
-    years.map(y => `<button class="period-year${esAnio(y) ? ' active' : ''}" onclick="selectYear('${y}')">${y}</button>`).join('') +
-    `<button class="period-year${sel.size === all.length ? ' active' : ''}" onclick="selectAllMonths()">Todo</button>` +
-    `<button class="period-year${sel.size === 1 && sel.has(all[all.length-1].id) ? ' active' : ''}" onclick="selectLastMonth()">Último</button>`;
-
-  const pmEl = document.getElementById('periodMonths'), pmX = pmEl.scrollLeft;
-  pmEl.innerHTML = all.map(m =>
-    `<button class="period-month${sel.has(m.id) ? ' active' : ''}" onclick="toggleMonthChip('${m.id}')" title="${escapeHtml(m.label)}">${escapeHtml(shortMonthLabel(m))}</button>`
-  ).join('');
-
-  // Al redibujar, Safari vuelve la fila al inicio: se repone, y si ningún mes
-  // elegido queda a la vista, se corre hasta el último elegido.
-  pmEl.scrollLeft = pmX;
-  const act = [...pmEl.querySelectorAll('.period-month.active')], caja = pmEl.getBoundingClientRect();
-  const seVe = b => { const r = b.getBoundingClientRect(); return r.left >= caja.left - 1 && r.right <= caja.right + 1; };
-  if (act.length && caja.width && !act.some(seVe)) pmEl.scrollLeft += act[act.length - 1].getBoundingClientRect().right - caja.right;
-
-  const period = { movements: r2Datos().movs };
-  const gasto = period.movements.filter(mv => !isAdjustment(mv.category) && !mv.excluded)
-                                .reduce((s, mv) => s + (isReversa(mv) ? reversaAmount(mv) : mv.amount), 0);
-  const n = sel.size;
-  document.getElementById('periodSummary').innerHTML =
-    `<span>${n === 1 ? escapeHtml(shortMonthLabel(selectedMonths()[0])) : n + ' meses'}</span><strong>${fmtCLP(gasto)}</strong>`;
+  const S = selectedMonths(), sel = new Set(S.map(m => m.id)), et = etiquetaPeriodo(), i = all.findIndex(m => m.id === S[0].id);
+  document.getElementById('pbBack').hidden = !_pag;
+  bar.classList.toggle('sin-mes', !!_pag && _pag.t === 'cobrar');   // esa página muestra todos los meses
+  document.getElementById('pbL').textContent = et;
+  document.getElementById('pbPrev').disabled = S.length !== 1 || i === 0;
+  document.getElementById('pbNext').disabled = S.length !== 1 || i === all.length - 1;
+  document.querySelectorAll('#r2Vista button').forEach(b => { const on = (b.dataset.v === 'mio') === soloMio(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const years = [...new Set(all.map(m => m.year).filter(Boolean))].sort((x, y) => y - x);
+  const pre = (t, on, f) => `<button class="pb-p${on ? ' on' : ''}" onclick="${f};abrirPeriodo(false)">${t}</button>`;
+  document.getElementById('pbPanel').innerHTML =
+    `<div class="pb-ps">${pre('Último mes', S.length === 1 && i === all.length - 1, 'selectLastMonth()')}${years.map(y => pre(y, et === String(y), `selectYear('${y}')`)).join('')}${pre('Todo', et === 'Todo', 'selectAllMonths()')}</div>` +
+    years.map(y => `<div class="pb-y">${y}</div><div class="pb-ms">${all.filter(m => m.year === y).map(m =>
+      `<button class="pb-m${sel.has(m.id) ? ' on' : ''}" aria-pressed="${sel.has(m.id)}" onclick="elegirMes('${m.id}')">${escapeHtml(shortMonthLabel(m).replace(/ \d\d/, ''))}</button>`).join('')}</div>`).join('') +
+    `<label class="cg-chk pb-v"><input type="checkbox" ${_pbVarios ? 'checked' : ''} onchange="_pbVarios=this.checked"> Elegir varios meses</label>`;
 }
-
 
 /* ── Chip de pendientes en la pestaña Movimientos ── */
 let _uncatFilter = false;
@@ -1148,12 +1155,11 @@ function renderUncatBar(month) {
    marcados como excluidos; las reversas restan del total.
    ============================================================ */
 const EJES = {
-  disc: { n: 'Discrecional',    c: 'var(--accent)', d: 'Lo puedes cortar mañana' },
-  nec:  { n: 'Necesario',       c: 'var(--blue)',   d: 'Lo puedes mover, con esfuerzo' },
-  comp: { n: 'Comprometido',    c: 'var(--violet)', d: 'No lo puedes cambiar este mes' },
+  disc: { n: 'Discrecional',    c: 'var(--accent)', d: 'Lo puedes cortar' },
+  nec:  { n: 'Necesario',       c: 'var(--blue)',   d: 'Cuesta moverlo' },
+  comp: { n: 'Comprometido',    c: 'var(--violet)', d: 'Ya está fijo este mes' },
   sd:   { n: 'Sin categorizar', c: 'var(--text-3)', d: 'No sabes en qué se fue' }
 };
-let _ejeSel = null, _tipoSel = null;
 
 const fmtK = n => '$' + Math.round(n / 1000).toLocaleString('es-CL') + 'k';
 const esGasto = m => !m.excluded && !isAdjustment(m.category) && !isReversa(m);
@@ -1206,15 +1212,17 @@ function r2Datos() {
 
 function renderResumen() {
   renderPeriodBar();
-  renderEnCurso();
   const D = r2Datos();
   if (!D.sel.length) return;
+  document.getElementById('r2Home').hidden = !!_pag;
+  document.getElementById('r2Pag').hidden = !_pag;
+  renderFinancialAnalysis(!_pag && D.sel.length === 1 ? selectedMonths()[0] : null);
+  if (_pag) { renderPagina(D); return; }
   renderHero(D);
-  renderEjes(D.movs);
+  renderEnCurso();
   renderCobrar();
   renderMesAMes(D);
   renderTipos(D);
-  renderFinancialAnalysis(D.sel.length === 1 ? selectedMonths()[0] : null);
 }
 
 /* ── Lo que viene: cartolas que todavía no cargas ──
@@ -1258,12 +1266,12 @@ function renderEnCurso() {
       <span class="cur-t"><b>${q.id}</b><em class="${q.cerrado ? 'cur-f' : ''}">${q.cerrado ? 'falta cargar la cartola' : 'cierra cerca del ' + fmtDia(q.cierre).replace(/ \d{4}$/, '')}</em></span>
       <span class="cur-v">${fmtCLP(t)}</span>
       <span class="cur-bar"><i style="width:${pct(r)}%;background:var(--accent)"></i><i style="width:${pct(u)}%;background:var(--violet)"></i></span>
-      <span class="cur-l"><span><i style="background:var(--accent)"></i>Anotado ${fmtCLP(r)}</span><span><i style="background:var(--violet)"></i>Cuotas ${fmtCLP(u)}</span>
-        <span class="cur-n">${(t / normal * 100).toFixed(0)}% de lo normal</span></span></button>` +
+      ${on ? `<span class="cur-l"><span><i style="background:var(--accent)"></i>Anotado ${fmtCLP(r)}</span><span><i style="background:var(--violet)"></i>Cuotas ${fmtCLP(u)}</span>
+        <span class="cur-n">${(t / normal * 100).toFixed(0)}% de lo normal</span></span>` : ''}</button>` +
       (on ? `<div class="r2-in">${q.reg.map(e => `<button class="r2-row" onclick="abrirRegDet('${e.id}')"><span><em>${fmtDia(e.fecha)}</em>${escapeHtml(e.concepto)}</span><span class="r2-axa">${fmtCLP(e.monto)}</span></button>`).join('')}
         ${q.cuo.map(z => `<div class="r2-row"><span><em>${z.txt}</em>${escapeHtml(cleanMerchant(z.x.description))}</span><span class="r2-axa">${fmtCLP(z.x.amount)}</span></div>`).join('')}
         ${q.reg.length + q.cuo.length ? '' : '<div class="r2-axd">Nada anotado todavía.</div>'}</div>` : '') + '</div>';
-  }).join('') + `</div><div class="r2-axd">Solo cuenta lo que anotas en Registro. Un mes normal pasa ${fmtCLP(normal)} por la tarjeta.</div>`;
+  }).join('') + '</div>' + (_curAbierto ? `<div class="r2-axd">Solo cuenta lo que anotas en Registro. Un mes normal pasa ${fmtCLP(normal)} por la tarjeta.</div>` : '');
 }
 
 function renderHero({ all, sel: months, movs }) {
@@ -1271,7 +1279,6 @@ function renderHero({ all, sel: months, movs }) {
   const prom = all.reduce((s, m) => s + totalGasto(m.movements || []), 0) / (all.length || 1);
   const pm = tot / n, d = prom ? (pm / prom - 1) * 100 : 0;
   document.getElementById('r2HeroK').textContent = (soloMio() ? 'Tu gasto' : 'Toda la tarjeta') + (n === 1 ? ' del mes' : ` en ${n} meses`);
-  document.querySelectorAll('#r2Vista button').forEach(b => { const on = (b.dataset.v === 'mio') === soloMio(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const tarjeta = totalGasto(buildPeriod(crudo).movements), ajeno = tarjeta - totalGasto(buildPeriod(crudo).movements.map(miParte).filter(Boolean));
   const nota = document.getElementById('r2Ajeno');
   nota.style.display = Math.round(ajeno) ? '' : 'none';
@@ -1282,70 +1289,32 @@ function renderHero({ all, sel: months, movs }) {
     : `<span class="${d > 0 ? 'r2-up' : 'r2-down'}">${d > 0 ? '▲' : '▼'} <b>${Math.abs(d).toFixed(0)}%</b></span>` +
       `<span>${n === 1 ? '' : fmtCLP(pm) + ' al mes · '}${n === 1 ? 'vs tu promedio de' : 'promedio histórico'} ${fmtCLP(prom)}</span>`;
 
-  // Con un solo mes, lo que dice la cartola: facturado, abonos, fecha y cuotas
-  const strip = document.getElementById('r2Strip');
-  if (n === 1) {
-    // La cartola es una sola: esta franja no cambia con "Lo mío"
-    const m = crudo[0], movs = m.movements || [];
-    const abonos = movs.filter(x => !x.excluded && x.category === 'AJUSTES > Abono TC').reduce((s, x) => s + x.amount, 0);
-    let fut = 0;
-    movs.forEach(x => {
-      if (x.excluded || isAdjustment(x.category)) return;
-      const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/);
-      if (c && +c[2] > 1 && +c[1] < +c[2]) fut += x.amount * (+c[2] - +c[1]);
-    });
-    strip.innerHTML = [
-      ['Facturado', fmtCLP(m.billAmount || 0)],
-      ['Abonos', fmtCLP(abonos)],
-      ['Pagar hasta', m.payDate ? fmtDate(m.payDate) : '—'],
-      ['Cuotas a futuro', fmtCLP(fut)]
-    ].map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('');
-    strip.style.display = '';
-  } else strip.style.display = 'none';
-
-  const e = porEje(movs);
-  document.getElementById('r2LeadV').textContent = fmtCLP(e.disc);
-  document.getElementById('r2LeadS').innerHTML =
-    `${tot ? (e.disc / tot * 100).toFixed(0) : 0}% del total, en gastos discrecionales.` +
-    (e.sd ? ` <button class="r2-link" onclick="irAClasificar()">Clasificar ${fmtCLP(e.sd)} pendientes</button>` : '');
-}
-
-function pickEje(k) { _ejeSel = _ejeSel === k ? null : k; renderResumen(); }
-
-function renderEjes(movs) {
-  const e = porEje(movs), tot = Object.values(e).reduce((s, v) => s + v, 0) || 1;
+  // División del gasto: una barra y una fila por eje. Tocar una abre su página
+  const e = porEje(movs), suma = Object.values(e).reduce((s, v) => s + v, 0) || 1, K = ['disc', 'nec', 'comp', 'sd'].filter(k => e[k] > 0);
   const rev = movs.filter(m => !m.excluded && isReversa(m)).reduce((s, m) => s + reversaAmount(m), 0);
-  document.getElementById('r2Ejes').innerHTML = ['disc', 'nec', 'comp', 'sd'].filter(k => e[k] > 0).map(k => {
-    const v = EJES[k], p = e[k] / tot * 100;
-    const on = _ejeSel === k;
-    const cu = {}; if (on) movs.filter(m => esGasto(m) && axisOf(m.category) === k).forEach(m => {
-      const q = k === 'sd' ? cleanMerchant(m.description) : tipoKey(m); cu[q] = (cu[q] || 0) + m.amount; });
-    const dentro = Object.entries(cu).sort((x, y) => y[1] - x[1]).slice(0, 7);
-    return `<button class="r2-ax${on ? ' on' : ''}" aria-expanded="${on}" onclick="pickEje('${k}')">
-      <div class="r2-axt"><span class="r2-axn"><i class="r2-dot" style="background:${v.c}"></i>${v.n}<small>${v.d}</small></span>
-      <span><span class="r2-axa">${fmtCLP(e[k])}</span><span class="r2-axp">${p.toFixed(0)}%</span></span></div>
-      <div class="r2-bar"><i style="width:${p}%;background:${v.c}"></i></div>
-      </button>` + (on ? `<div class="r2-in">${dentro.map(([q, amt]) => k === 'sd'
-        ? `<div class="r2-row"><span>${escapeHtml(q)}</span><span class="r2-axa">${fmtCLP(amt)}</span></div>`
-        : `<button class="r2-row" onclick="verTipo('${q.replace(/'/g, "\\'")}')"><span>${escapeHtml(tipoInfo(q).nombre)}</span><span class="r2-axa">${fmtCLP(amt)}</span></button>`).join('')}
-        ${k === 'sd' ? `<button class="ghost r2-cta" onclick="irAClasificar()">Clasificarlos</button>` : ''}</div>` : '');
-  }).join('') + (rev ? `<div class="r2-note">Reversas del período: ${fmtCLP(rev)} (ya descontadas del total)</div>` : '');
-}
+  document.getElementById('r2Ejes').innerHTML = `<div class="ej-bar">${K.map(k => `<i style="flex:${e[k]};background:${EJES[k].c}"></i>`).join('')}</div>` +
+    K.map(k => `<button class="ej" onclick="irPagina({t:'eje',k:'${k}'})"><i class="r2-dot" style="background:${EJES[k].c}"></i>
+      <span class="ej-n">${EJES[k].n}<small>${EJES[k].d}</small></span><span class="ej-p">${(e[k] / suma * 100).toFixed(0)}%</span><span class="ej-v">${fmtCLP(e[k])}</span>${FLECHA}</button>`).join('') +
+    (rev ? `<div class="r2-note">Devoluciones: ${fmtCLP(rev)}, ya descontadas del total.</div>` : '');
 
-// Va a Movimientos, al mes más reciente del período que tenga pendientes, ya filtrado
-function irAClasificar() {
-  const m = selectedMonths().slice().reverse().find(x => (x.movements || []).some(v => !v.category && !v.excluded));
-  if (!m) return;
-  switchTab('movs');
-  document.getElementById('monthSelect').value = m.id;
-  if (_uncatFilter) renderMonth(); else toggleUncatFilter();
+  // Con un solo mes, lo que dice la cartola. Es una sola: no cambia con "Lo mío"
+  const car = document.getElementById('r2Cartola');
+  car.style.display = n === 1 ? '' : 'none';
+  if (n === 1) {
+    const m = crudo[0], L = m.movements || [];
+    const abonos = L.filter(x => !x.excluded && x.category === 'AJUSTES > Abono TC').reduce((s, x) => s + x.amount, 0);
+    let fut = 0;
+    L.forEach(x => { const q = !x.excluded && !isAdjustment(x.category) && esCuotas(x); if (q && q.n < q.de) fut += x.amount * (q.de - q.n); });
+    document.getElementById('r2CartolaT').textContent = m.payDate ? `Cartola: ${fmtCLP(m.billAmount || 0)}, pagar hasta el ${fmtDate(m.payDate)}` : 'Lo que dice la cartola';
+    document.getElementById('r2Strip').innerHTML = [['Facturado', fmtCLP(m.billAmount || 0)], ['Abonos', fmtCLP(abonos)], ['Pagar hasta', m.payDate ? fmtDate(m.payDate) : '—'], ['Cuotas a futuro', fmtCLP(fut)]]
+      .map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('');
+  }
 }
+const FLECHA = '<svg class="fl" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 
-// null = automático: con pocos cargos se muestran abiertos de entrada
-let _cobOpen = null;
+let _cobOpen = new Set();
 function pickCobrar(b) {
   const p = b.dataset.p;
-  if (!_cobOpen) _cobOpen = new Set([...document.querySelectorAll('#r2Cobrar .r2-hl.on')].map(x => x.dataset.p));
   _cobOpen.has(p) ? _cobOpen.delete(p) : _cobOpen.add(p);
   renderCobrar(buildPeriod(selectedMonths()).movements);
 }
@@ -1383,25 +1352,22 @@ const ordenCargos = (x, y) => (y.mes.year - x.mes.year) || (y.mes.monthNum - x.m
 const sumar = (L, k) => L.reduce((s, x) => s + x[k], 0);
 // Con varios meses a la vista se muestra el mes de la cartola: las cuotas de una
 // misma compra comparten fecha y no se distinguirían
-const fechaCargo = (m, mes) => selectedMonths().length > 1 ? shortMonthLabel(mes) : fmtDate(m.date) + (m.date && +m.date.slice(0, 4) !== new Date().getFullYear() ? '/' + m.date.slice(2, 4) : '');
+const fechaCargo = (m, mes, varios = selectedMonths().length > 1) => varios ? shortMonthLabel(mes) : fmtDate(m.date) + (m.date && +m.date.slice(0, 4) !== new Date().getFullYear() ? '/' + m.date.slice(2, 4) : '');
 
 function renderCobrar() {
   const sel = selectedMonths(), o = deudasDe(sel);
   const L = Object.entries(o).map(([p, D]) => ({ p, D, pend: sumar(D, 'pend'), pago: sumar(D, 'pago'), cond: sumar(D, 'cond') }))
     .filter(x => x.pend || x.pago || x.cond).sort((x, y) => y.pend - x.pend);
-  // Lo que quedó pendiente en meses que no estás mirando
-  const ids = new Set(sel.map(m => m.id));
-  const fuera = Object.values(deudasDe(sortedMonths().filter(m => !ids.has(m.id)))).reduce((s, D) => s + Math.max(0, sumar(D, 'pend')), 0);
-  const card = document.getElementById('r2CobrarCard'), hay = L.length || fuera;
-  card.style.display = hay ? '' : 'none';
-  if (card.parentElement) card.parentElement.classList.toggle('solo', !hay);
-  const pocos = L.reduce((s, x) => s + x.D.length, 0) <= 5;
-  document.getElementById('r2Cobrar').innerHTML = L.map(({ p, D, pend }) => {
+  const viejos = mesesSinDefinir(sel), fuera = viejos.reduce((s, x) => s + x.v, 0);
+  const card = document.getElementById('r2CobrarCard');
+  card.style.display = L.length || fuera ? '' : 'none';
+  document.getElementById('r2Cobrar').innerHTML = (fuera ? `<button class="alerta" onclick="irPagina({t:'cobrar'})"><span><b>${viejos.length === 1 ? escapeHtml(nombreMes(viejos[0].mes)) + ' está' : viejos.length + ' meses están'} sin definir</b>
+      Son ${fmtCLP(fuera)} de otros. Marca si te pagaron.</span>${FLECHA}</button>` : '') + L.map(({ p, D, pend }) => {
     const debe = D.filter(d => d.pend).sort(ordenCargos), n = debe.length;
-    const on = _cobOpen ? _cobOpen.has(p) : (pocos && n > 0), P = escapeHtml(p);
+    const on = _cobOpen.has(p), P = escapeHtml(p);
     const lotes = {}; D.filter(d => d.c).forEach(d => (lotes[d.c.lote] = lotes[d.c.lote] || []).push(d));
     return `<button class="r2-hl${on ? ' on' : ''}" aria-expanded="${on}" data-p="${P}" onclick="pickCobrar(this)">
-      <b>${P}</b><span>${n ? n + (n === 1 ? ' cargo' : ' cargos') : ''}</span>${n ? `<i>${fmtCLP(pend)}</i>` : '<i class="cob-ok">✓ Pagado</i>'}</button>` +
+      <b>${P}</b><span>${n ? n + (n === 1 ? ' cargo' : ' cargos') : ''}</span>${n ? `<i>${fmtCLP(pend)}</i>` : '<i class="cob-ok">✓ Pagado</i>'}${FLECHA}</button>` +
       (on ? `<div class="r2-in">${debe.slice(0, 12).map(({ m, mes, pend }) => `<button class="r2-row" onclick="openMovDetail('${mes.id}','${m.id}')">
         <span><em>${fechaCargo(m, mes)}</em>${escapeHtml(cleanMerchant(m.description))}</span><span class="r2-axa">${fmtCLP(pend)}</span></button>`).join('')}
         ${n > 12 ? `<div class="r2-axd">y ${n - 12} más</div>` : ''}
@@ -1413,19 +1379,20 @@ function renderCobrar() {
   }).join('') +
     (L.length ? `<div class="r2-tot"><span>${sumar(L, 'pend') ? 'Te deben' : 'Nada pendiente'}</span><i>${fmtCLP(sumar(L, 'pend'))}</i></div>` : '') +
     (sumar(L, 'pago') || sumar(L, 'cond') ? `<div class="r2-axd">Ya te pagaron ${fmtCLP(sumar(L, 'pago'))}${sumar(L, 'cond') ? ` y perdonaste ${fmtCLP(sumar(L, 'cond'))}` : ''}.</div>` : '') +
-    (fuera ? `<div class="r2-axd">Hay ${fmtCLP(fuera)} sin marcar en otros meses. <button class="r2-link" onclick="selectAllMonths()">Ver todo</button></div>` : '');
+    (!L.length ? '<div class="r2-axd">En este período no hay cargos de otros.</div>' : '');
 }
 
 /* ── Ventana "Marcar pagado" ── */
 let _cob = null;   // { p, D: cargos pendientes, on: Set de índices marcados }
-function abrirCobro(p) {
-  const D = (deudasDe(selectedMonths())[p] || []).filter(d => d.pend).sort(ordenCargos);
+function abrirCobro(p, ids) {
+  const meses = ids ? sortedMonths().filter(m => ids.includes(m.id)) : selectedMonths();
+  const D = (deudasDe(meses)[p] || []).filter(d => d.pend).sort(ordenCargos);
   if (!D.length) return;
   _cob = { p, D, on: new Set(D.map((_, i) => i)) };
   document.getElementById('cobTit').textContent = 'Pago de ' + p;
   document.getElementById('cobLista').innerHTML = D.length < 2 ? '' :
     `<div class="rg-lbl">Qué te pagó</div><div class="cob-list">` + D.map(({ m, mes, pend }, i) => `<label class="cob-it"><input type="checkbox" checked onchange="cobMarcar(${i},this.checked)">
-      <span><em>${fechaCargo(m, mes)}</em>${escapeHtml(cleanMerchant(m.description))}</span><i>${fmtCLP(pend)}</i></label>`).join('') + '</div>';
+      <span><em>${fechaCargo(m, mes, meses.length > 1)}</em>${escapeHtml(cleanMerchant(m.description))}</span><i>${fmtCLP(pend)}</i></label>`).join('') + '</div>';
   cobPonerTotal();
   document.getElementById('cobModal').classList.add('visible');
 }
@@ -1498,72 +1465,16 @@ function renderMesAMes({ all, sel }) {
   document.getElementById('r2ChartS').textContent = (ids.size === all.length ? 'Todo' : ids.size === 1 ? shortMonthLabel(sel[0]) : ids.size + ' meses') + ' · toca un mes';
 }
 
-/* ── Tipo de compra: lista de mayor a menor ──
-   Barra = este período (por mes). Marca = tu promedio en los demás meses. */
+/* ── Tipo de compra: lista de mayor a menor. Tocar uno abre su página ── */
 let _tipoTodos = false;
-const _anchoPC = () => matchMedia('(min-width: 900px)').matches;
-function pickTipo(k) { _tipoSel = _tipoSel === k && !_anchoPC() ? null : k; renderTipos(r2Datos()); }
-function verTipo(k) {
-  _tipoSel = k; _tipoTodos = true; renderTipos(r2Datos());
-  const el = document.querySelector('#r2Tm .tc.on'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
 function renderTipos(D) {
-  const { all, sel, movs } = D, n = sel.length, ids = new Set(sel.map(m => m.id)), otros = all.filter(m => !ids.has(m.id));
-  const sumaTipos = ms => { const o = {}; ms.filter(esGasto).forEach(m => { const k = tipoKey(m); o[k] = (o[k] || 0) + m.amount; }); return o; };
-  const acc = sumaTipos(movs), hist = sumaTipos(buildPeriod(otros).movements);
-  const L = Object.entries(acc).filter(x => x[1] > 0).map(([k, v]) => ({ k, v, pm: v / n, prom: otros.length ? (hist[k] || 0) / otros.length : null, ...tipoInfo(k) }))
-    .filter(x => !_ejeSel || x.eje === _ejeSel).sort((x, y) => y.v - x.v);
-  const pc = _anchoPC();
-  if (!L.some(x => x.k === _tipoSel)) _tipoSel = pc && L.length ? L[0].k : null;
-  const mx = Math.max(1, ...L.map(x => Math.max(x.pm, x.prom || 0)));
-  const corte = L.length > 9 && !_tipoTodos ? 8 : L.length, resto = L.slice(8);
-
-  document.getElementById('r2TmT').textContent = _ejeSel ? 'Tipo de compra · ' + EJES[_ejeSel].n : 'Tipo de compra';
-  document.getElementById('r2TmS').innerHTML = _ejeSel ? `<button class="r2-link" onclick="pickEje('${_ejeSel}')">Ver todos</button>` : otros.length ? '<i class="tc-tick"></i>tu promedio' : '';
-  document.getElementById('r2Tm').innerHTML = L.slice(0, corte).map(x => {
-    const on = x.k === _tipoSel, dif = x.prom == null ? null : x.pm - x.prom;
-    const igual = dif != null && Math.abs(dif) < Math.max(3000, x.prom * .05);
-    const cmp = dif == null ? '' : igual ? '<em>como siempre</em>'
-      : `<em class="${dif > 0 ? 'r2-up' : 'r2-down'}">${dif > 0 ? '▲' : '▼'} ${fmtK(Math.abs(dif))}</em>`;
-    return `<button class="tc${on ? ' on' : ''}" aria-expanded="${on}" onclick="pickTipo('${x.k.replace(/'/g, "\\'")}')">
-      <span class="tc-n"><i class="r2-dot" style="background:${x.color}"></i>${escapeHtml(x.nombre)}</span>
-      <span class="tc-c">${cmp}</span><span class="tc-v">${fmtCLP(x.pm)}</span>
-      <span class="tc-bar"><i style="width:${(x.pm / mx * 100).toFixed(1)}%;background:${x.color}"></i>${x.prom ? `<u style="left:${(x.prom / mx * 100).toFixed(1)}%"></u>` : ''}</span></button>` +
-      (on && !pc ? `<div class="tc-det">${tipoDetHTML(x.k, D)}</div>` : '');
-  }).join('') + (L.length > 9 ? `<button class="r2-link tc-mas" onclick="_tipoTodos=!_tipoTodos;renderTipos(r2Datos())">${
-    _tipoTodos ? 'Ver menos' : `Ver ${resto.length} más, suman ${fmtCLP(resto.reduce((s, x) => s + x.pm, 0))}`}</button>` : '') +
-    (n > 1 ? `<div class="r2-axd">Montos por mes, en promedio de los ${n} meses elegidos.</div>` : '');
-  document.getElementById('r2TmDet').innerHTML = pc && _tipoSel ? tipoDetHTML(_tipoSel, D) : '';
+  const X = datosDe(D, () => true), L = tiposDe(X).filter(x => x.v > 0), corte = L.length > 9 && !_tipoTodos ? 8 : L.length;
+  document.getElementById('r2TmS').innerHTML = X.otros.length ? '<i class="tc-tick"></i>tu promedio' : '';
+  document.getElementById('r2Tm').innerHTML = `<div class="tc-cols">${filasTipos(L).split('</button>').slice(0, corte).map(b => b + '</button>').join('')}</div>` +
+    (L.length > 9 ? `<button class="r2-link tc-mas" onclick="_tipoTodos=!_tipoTodos;renderResumen()">${_tipoTodos ? 'Ver menos' : `Ver ${L.length - 8} más, suman ${fmtCLP(L.slice(8).reduce((s, x) => s + x.pm, 0))}`}</button>` : '') +
+    (X.n > 1 ? `<div class="r2-axd">Montos por mes, en promedio de los ${X.n} meses elegidos.</div>` : '');
 }
 
-function tipoDetHTML(k, { all, sel: months }) {
-  const info = tipoInfo(k), n = months.length;
-  const deMes = m => (m.movements || []).filter(x => esGasto(x) && tipoKey(x) === k);
-  const tot = months.reduce((s, m) => s + deMes(m).reduce((a, x) => a + x.amount, 0), 0);
-  const cnt = months.reduce((s, m) => s + deMes(m).length, 0);
-  const pm = tot / n;
-  const ids = new Set(months.map(m => m.id));
-  const otros = all.filter(m => !ids.has(m.id));
-  const S = all.map(m => deMes(m).reduce((a, x) => a + x.amount, 0)), mx = Math.max(1, ...S), W = 600, H = 54, bw = W / S.length;
-  const spk = S.map((v, i) => `<rect x="${i * bw + bw * .18}" y="${H - v / mx * (H - 4)}" width="${bw * .64}" height="${v / mx * (H - 4)}"
-    rx="2" fill="${info.color}" opacity="${ids.has(all[i].id) ? 1 : .25}"/>`).join('');
-  const com = {};
-  all.forEach(m => deMes(m).forEach(x => { const c = cleanMerchant(x.description); if (c) com[c] = (com[c] || 0) + 1; }));
-  const top = Object.entries(com).sort((a, b) => b[1] - a[1]).slice(0, 4);
-  return `<div class="r2-dh"><div><div class="r2-dn">${escapeHtml(info.nombre)}</div>
-      <div class="r2-dg">${escapeHtml(info.grupo)} · ${EJES[info.eje] ? EJES[info.eje].n : ''}</div></div>
-      <div style="text-align:right"><div class="r2-da">${fmtCLP(tot)}</div><div class="r2-dg">EN ${n} ${n === 1 ? 'MES' : 'MESES'}</div></div></div>
-    <div class="r2-dk">
-      ${n === 1 ? `<div><b>DEL MES</b><strong>${(tot / (totalGasto(months[0].movements || []) || 1) * 100).toFixed(0)}%</strong><small>${soloMio() ? 'de tu gasto' : 'de la tarjeta'}</small></div>`
-        : `<div><b>AL MES</b><strong>${fmtCLP(pm)}</strong><small>promedio</small></div>`}
-      <div><b>TU PROMEDIO</b><strong>${otros.length ? fmtCLP(otros.reduce((s, m) => s + deMes(m).reduce((q, x) => q + x.amount, 0), 0) / otros.length) : '—'}</strong><small>${otros.length ? 'al mes, en los otros ' + otros.length : 'elige menos meses'}</small></div>
-      <div><b>COMPRAS</b><strong>${cnt}</strong><small>${n === 1 ? 'en el mes' : (cnt / n).toFixed(1).replace('.', ',') + ' al mes'}</small></div>
-      <div><b>TICKET</b><strong>${cnt ? fmtCLP(tot / cnt) : '—'}</strong><small>promedio por compra</small></div>
-    </div>
-    <svg class="r2-spk" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${spk}</svg>
-    <div class="r2-dg">${all.length} MESES · RESALTADO EL PERÍODO</div>
-    ${top.length ? `<div class="r2-dg" style="margin-top:14px">DONDE MÁS COMPRAS</div><div class="r2-dc">${top.map(([c, v]) => `<span>${escapeHtml(c)}<i>${v}×</i></span>`).join('')}</div>` : ''}`;
-}
 
 let _r2rz;
 window.addEventListener('resize', () => {
@@ -3534,6 +3445,7 @@ function computeSuggestions(desc, userNote) {
 
 function assignCat(cat) {
   if (!_modalContext) return;
+  if (_modalContext.grupo) { const { donde, i } = _modalContext.grupo; closeCatModal(); return aplicarGrupo(donde, i, cat); }
   const { monthId, movId } = _modalContext;
   const mov = state.months[monthId].movements.find(m => m.id === movId);
   if (!mov) return;
@@ -3650,99 +3562,12 @@ function renderUncategorized() {
   } else {
     badge.style.display = 'none';
   }
-  document.getElementById('uncatCount').textContent = `${all.length} items`;
-
-  const groups = {};
-  all.forEach(({ month, mov }) => {
-    const k = extractMerchantKey(mov.descriptionRaw || mov.description) || (mov.description || '').slice(0,20);
-    if (!groups[k]) groups[k] = [];
-    groups[k].push({ month, mov });
-  });
-
-  // Inicializar notas de grupo si no existe
-  if (!state.groupNotes) state.groupNotes = {};
-
-  const list = document.getElementById('uncatList');
-  if (all.length === 0) {
-    list.innerHTML = '<div style="color:var(--text-3); padding:30px; text-align:center; font-style:italic">¡Todo categorizado! 🎉</div>';
-    return;
-  }
-
-  list.innerHTML = Object.entries(groups).sort((a,b) => b[1].length - a[1].length).map(([key, items]) => {
-    const total = items.reduce((s,x) => s + x.mov.amount, 0);
-    const groupNote = state.groupNotes[key] || '';
-    const firstMov = items[0];
-
-    // Historial: buscar categorías previas de este comercio en movimientos YA categorizados
-    const history = getCommerceHistory(key);
-
-    return `
-      <div class="card" style="margin-bottom:10px; padding:14px 16px">
-        <!-- Header del grupo -->
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px; gap:12px">
-          <div style="flex:1; min-width:0">
-            <div style="font-weight:500; font-size:14px">${escapeHtml(key)}</div>
-            <div style="color:var(--text-3); font-size:11px; font-family:var(--mono); margin-top:2px">
-              ${items.length} ocurrencia(s) · Total ${fmtCLP(total)}
-            </div>
-            <!-- Nota grupal -->
-            <div style="margin-top:8px; display:flex; align-items:center; gap:6px">
-              <input type="text"
-                class="group-note-input"
-                placeholder="Nota grupal (ej: pagos mensuales de gimnasio)…"
-                value="${escapeHtml(groupNote)}"
-                onchange="saveGroupNote('${escapeHtml(key).replace(/'/g,"\\'")}', this.value)"
-                style="flex:1; font-size:12px; padding:5px 10px; border-radius:6px; background:var(--bg-3); border:1px solid var(--line-2); color:var(--text); font-family:var(--sans)">
-            </div>
-            <!-- Historial de categorías previas -->
-            ${history.length ? `
-            <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px; align-items:center">
-              <span style="font-family:var(--mono); font-size:9px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.1em">Antes:</span>
-              ${history.map(h => {
-                const p = parseCategory(h.cat);
-                const safe = h.cat.replace(/'/g,"\\'");
-                const grp = p ? GROUPS[p.group] : null;
-                return `<button class="ghost" style="padding:3px 8px; font-size:11px; border-radius:6px; gap:4px"
-                  onclick="applyHistoryCat('${escapeHtml(key).replace(/'/g,"\\'")}','${safe}')"
-                  title="Aplicar a todos · usado ${h.count}x">
-                  ${grp ? grp.emoji : ''}${p ? p.sub : h.cat}
-                  <span style="opacity:0.5; font-size:9px">${h.count}x</span>
-                </button>`;
-              }).join('')}
-            </div>` : ''}
-          </div>
-          <button class="primary" onclick="openCatModal('${firstMov.mov.id}','${firstMov.month.id}')">Categorizar</button>
-        </div>
-
-        <!-- Filas individuales -->
-        <div style="display:flex; flex-direction:column; gap:4px">
-          ${items.map(({ month, mov }) => {
-            const noteKey = `indiv_${escapeHtml(key).replace(/'/g,"\\'")}`;
-            const indivNote = mov.userNote || '';
-            const groupNoteCombined = groupNote ? `[${escapeHtml(groupNote)}]` : '';
-            return `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--bg-3); border-radius:6px; font-size:12px; gap:8px">
-              <div style="min-width:0; flex:1">
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
-                  <span style="color:var(--text-3); font-family:var(--mono); white-space:nowrap">${month.label} ${fmtDate(mov.date)}</span>
-                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${escapeHtml(mov.description)}</span>
-                  ${mov.userNote ? `<em style="color:var(--accent); font-size:11px">(${escapeHtml(mov.userNote)})</em>` : ''}
-                </div>
-                ${groupNote ? `<div style="font-size:10px; color:var(--text-3); margin-top:2px; font-style:italic">📌 ${escapeHtml(groupNote)}</div>` : ''}
-              </div>
-              <div style="display:flex; align-items:center; gap:6px; flex-shrink:0">
-                <div style="font-family:var(--mono)">${fmtCLP(mov.amount)}</div>
-                <button class="ghost icon-btn" title="Nota individual" style="width:24px;height:22px;padding:0;font-size:13px"
-                  onclick="editIndivNote('${month.id}','${mov.id}')">
-                  ${mov.comment ? '📝' : '✎'}
-                </button>
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
-    `;
-  }).join('');
+  const mes = getCurrentMonth(); if (!mes) return;
+  const n = mes.movements.filter(m => !m.category && !m.excluded).length, otros = all.filter(x => x.month.id !== mes.id && !x.mov.excluded).length;
+  document.getElementById('uncatCount').textContent = nombreMes(mes);
+  document.getElementById('uncatNota').innerHTML = (n ? 'Toca el tipo y se aplica a todos los del mismo comercio en este mes. ' : '') +
+    (otros ? `Hay ${otros} en otros meses. <button class="r2-link" onclick="selectAllMonths();irAClasificar()">Ver todos</button>` : '');
+  document.getElementById('uncatList').innerHTML = gruposHTML('movs', [mes]);
 }
 
 function getCommerceHistory(key) {
@@ -3760,34 +3585,6 @@ function getCommerceHistory(key) {
   return Object.entries(tally).sort((a,b) => b[1]-a[1]).slice(0,3).map(([cat,count]) => ({ cat, count }));
 }
 
-function saveGroupNote(key, value) {
-  if (!state.groupNotes) state.groupNotes = {};
-  state.groupNotes[key] = value.trim();
-  saveState();
-  // Actualizar nota en fila sin re-renderizar todo
-  renderUncategorized();
-}
-
-function applyHistoryCat(key, cat) {
-  // Aplicar categoría a TODOS los movimientos sin categorizar de este grupo
-  let count = 0;
-  Object.values(state.months).forEach(m => {
-    m.movements.forEach(mv => {
-      if (mv.category) return;
-      const k = extractMerchantKey(mv.descriptionRaw || mv.description);
-      if (k === key) {
-        mv.category = cat;
-        count++;
-      }
-    });
-  });
-  // Guardar regla
-  if (!state.rules) state.rules = {};
-  state.rules[key] = cat;
-  saveState();
-  renderAll();
-  toast(`✓ Aplicado a ${count} movimiento(s)`);
-}
 
 function editIndivNote(monthId, movId) {
   // Reutilizar el modal de comentario existente
@@ -5656,6 +5453,278 @@ function renderRegistro() {
 }
 
 /* ============================================================
+   PÁGINAS DE DETALLE del Resumen
+   ============================================================
+   La portada es corta; tocar algo abre su página. _pag dice cuál:
+     { t:'eje', k:'disc'|'nec'|'comp'|'sd' } · { t:'tipo', k:categoría } · { t:'cobrar' }
+   Cada página entra al historial del navegador, así "atrás" (o deslizar en el
+   iPhone) vuelve a la portada en vez de salir del sitio.
+   Los análisis se calculan con tus datos: si no hay con qué comparar, no se dicen.
+   ============================================================ */
+let _pag = null, _homeY = 0, _pagTodos = false, _pagOrden = 'monto';
+if (history.state && history.state.pag) history.replaceState(null, '');
+
+function irPagina(p) {
+  if (!_pag) _homeY = window.scrollY;
+  _pag = p; _pagTodos = false; _pagOrden = 'monto';
+  history.pushState({ pag: p }, '');
+  mostrarResumen(); window.scrollTo(0, 0);
+}
+function volverPagina() { if (history.state && history.state.pag) history.back(); else irPortada(); }
+function irPortada() { _pag = null; history.replaceState(null, ''); mostrarResumen(); window.scrollTo(0, _homeY); }
+function mostrarResumen() {
+  if (!document.getElementById('tab-resumen').classList.contains('active')) switchTab('resumen');
+  renderResumen();
+}
+window.addEventListener('popstate', e => {
+  if (!_currentUser) return;
+  _pag = (e.state && e.state.pag) || null; _pagTodos = false;
+  mostrarResumen(); window.scrollTo(0, _pag ? 0 : _homeY);
+});
+const irAClasificar = () => irPagina({ t: 'eje', k: 'sd' });
+const jsq = s => escapeHtml(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+
+const sumaM = L => L.reduce((s, m) => s + m.amount, 0);
+const esCuotas = x => { const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/); return c && +c[2] > 1 ? { n: +c[1], de: +c[2] } : null; };
+function lista(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' y ' + L[L.length - 1]; }
+
+// Todo lo que necesita una página: gasto del período, promedio en los demás meses y compras
+function datosDe(D, filtro) {
+  const ids = new Set(D.sel.map(m => m.id)), otros = D.all.filter(m => !ids.has(m.id)), n = D.sel.length;
+  const de = m => (m.movements || []).filter(x => esGasto(x) && filtro(x));
+  const L = []; D.sel.forEach(m => de(m).forEach(x => L.push({ ...x, _mes: m })));
+  const tot = sumaM(L), serie = D.all.map(m => ({ m, v: sumaM(de(m)), on: ids.has(m.id) }));
+  const oL = otros.flatMap(de);
+  return { D, n, L, tot, pm: tot / n, serie, otros, prom: otros.length ? sumaM(oL) / otros.length : null, vecesProm: otros.length ? oL.length / otros.length : null, de };
+}
+function tiposDe(X) {
+  const a = {}, h = {};
+  X.L.forEach(m => { const k = tipoKey(m); a[k] = (a[k] || 0) + m.amount; });
+  X.otros.flatMap(X.de).forEach(m => { const k = tipoKey(m); h[k] = (h[k] || 0) + m.amount; });
+  return Object.keys({ ...a, ...h }).map(k => ({ k, v: a[k] || 0, pm: (a[k] || 0) / X.n, prom: X.otros.length ? (h[k] || 0) / X.otros.length : null, ...tipoInfo(k) }))
+    .sort((x, y) => y.pm - x.pm);
+}
+// Gasto que no es de todos los meses: compararlo con el promedio no dice nada
+const esPuntual = x => x.prom != null && x.pm > 30000 && x.prom < x.pm * .25;
+
+function filasTipos(L) {
+  const mx = Math.max(1, ...L.map(x => Math.max(x.pm, x.prom || 0)));
+  return L.map(x => {
+    const dif = x.prom == null ? null : x.pm - x.prom, igual = dif != null && Math.abs(dif) < Math.max(3000, x.prom * .05);
+    const cmp = dif == null ? '' : igual ? '<em>como siempre</em>' : `<em class="${dif > 0 ? 'r2-up' : 'r2-down'}">${dif > 0 ? '▲' : '▼'} ${fmtK(Math.abs(dif))}</em>`;
+    return `<button class="tc" onclick="${x.k === '__sd__' ? 'irAClasificar()' : `irPagina({t:'tipo',k:'${jsq(x.k)}'})`}">
+      <span class="tc-n"><i class="r2-dot" style="background:${x.color}"></i>${escapeHtml(x.nombre)}</span>
+      <span class="tc-c">${cmp}</span><span class="tc-v">${fmtCLP(x.pm)}</span>
+      <span class="tc-bar"><i style="width:${(x.pm / mx * 100).toFixed(1)}%;background:${x.color}"></i>${x.prom ? `<u style="left:${(x.prom / mx * 100).toFixed(1)}%"></u>` : ''}</span></button>`;
+  }).join('');
+}
+
+/* ── Qué pasó ── */
+function analisisDe(X, tipos) {
+  const out = [], { n, L, tot, pm, prom } = X, b = s => `<b>${escapeHtml(s)}</b>`;
+  if (prom != null && prom > 0) {
+    const d = pm - prom;
+    out.push(Math.abs(d) < Math.max(3000, prom * .05) ? `Estás en lo normal: tu promedio es ${fmtCLP(prom)} al mes.`
+      : `Gastaste <b>${fmtCLP(Math.abs(d))} ${d > 0 ? 'más' : 'menos'}</b> que tu promedio de ${fmtCLP(prom)}${n > 1 ? ', por mes' : ''}.`);
+  }
+  if (tipos && prom != null) {
+    const dif = tipos.filter(x => x.prom != null).map(x => ({ x, d: x.pm - x.prom })).filter(z => Math.abs(z.d) > 5000);
+    const sube = dif.filter(z => z.d > 0).sort((p, q) => q.d - p.d).slice(0, 2), baja = dif.filter(z => z.d < 0).sort((p, q) => p.d - q.d).slice(0, 2);
+    if (sube.length) out.push(`Lo que más subió: ${lista(sube.map(z => `${b(z.x.nombre)} <span class="nb">(+${fmtK(z.d)})</span>`))}.`);
+    if (baja.length) out.push(`Lo que más bajó: ${lista(baja.map(z => `${b(z.x.nombre)} <span class="nb">(−${fmtK(-z.d)})</span>`))}.`);
+    const pun = n === 1 && tipos.find(x => esPuntual(x) && x.pm > pm * .2);
+    if (pun) out.push(`${b(pun.nombre)} no es de todos los meses. Sin eso habrían sido ${fmtCLP(pm - pun.pm)}.`);
+  }
+  if (!tipos && n === 1 && X.serie.length > 3) {
+    const con = X.serie.filter(s => s.v > 0).map(s => s.v);
+    if (con.length > 3 && tot >= Math.max(...con)) out.push('Es tu mes más alto en esto.');
+    else if (con.length > 3 && tot > 0 && tot <= Math.min(...con)) out.push('Es tu mes más bajo en esto.');
+  }
+  if (!tipos && X.vecesProm) {
+    const v = L.length / n;
+    if (Math.abs(v - X.vecesProm) >= Math.max(1, X.vecesProm * .25))
+      out.push(`${v > X.vecesProm ? 'Compraste más seguido' : 'Compraste menos veces'}: ${v.toFixed(n > 1 ? 1 : 0).replace('.', ',')}${n > 1 ? ' al mes' : ''}, y lo normal son ${X.vecesProm.toFixed(1).replace('.', ',')}.`);
+  }
+  // Una sola compra explica el exceso: cambia por completo la lectura
+  const mayor = L.slice().sort((x, y) => y.amount - x.amount)[0];
+  const sola = n === 1 && prom && L.length > 1 && !(tipos && tipos.some(x => esPuntual(x) && x.pm > pm * .2)) && pm - prom > 10000 && pm - mayor.amount <= prom;
+  X.sola = sola;
+  if (sola) out.push(`El exceso es por una sola compra: ${b(cleanMerchant(mayor.description))}, ${fmtCLP(mayor.amount)}. Sin ella estarías bajo tu promedio.`);
+  if (L.length >= 6 && !sola) {
+    const t3 = L.slice().sort((x, y) => y.amount - x.amount).slice(0, 3), p = sumaM(t3) / tot;
+    if (p >= .5) out.push(`Tres compras son el ${(p * 100).toFixed(0)}%: ${lista(t3.map(m => escapeHtml(cleanMerchant(m.description))))}.`);
+  }
+  const chicas = L.filter(m => m.amount < 10000);
+  if (chicas.length >= 5) out.push(`${chicas.length} compras de menos de $10.000 suman <b>${fmtCLP(sumaM(chicas))}</b>.`);
+  const conF = L.filter(m => m.date && !esCuotas(m));
+  if (conF.length >= 6) {
+    const p = sumaM(conF.filter(m => [5, 6, 0].includes(parseISO(m.date).getDay()))) / sumaM(conF);
+    if (p >= .6) out.push(`El ${(p * 100).toFixed(0)}% se fue entre viernes y domingo.`);
+  }
+  return out;
+}
+
+/* ── Qué puedes hacer ── */
+function recurrentes(D, filtro) {
+  const fin = D.all.findIndex(m => m.id === D.sel[D.sel.length - 1].id), ult = D.all.slice(Math.max(0, fin - 3), fin + 1), o = {};
+  if (ult.length < 3) return [];
+  ult.forEach((m, i) => (m.movements || []).filter(x => esGasto(x) && filtro(x) && !esCuotas(x)).forEach(x => {
+    const c = cleanMerchant(x.description); (o[c] = o[c] || { c, en: new Set(), v: 0, u: -1 }).en.add(i);
+    if (i > o[c].u) { o[c].u = i; o[c].v = 0; } if (i === o[c].u) o[c].v += x.amount;
+  }));
+  return Object.values(o).filter(r => r.en.size >= 3 && r.u >= ult.length - 2).sort((x, y) => y.v - x.v);
+}
+function recomendaciones(X, tipos, eje, filtro) {
+  const out = [], { n, L } = X, alMes = n > 1 ? ' al mes' : '';
+  (tipos || []).filter(x => x.prom != null && !esPuntual(x) && x.pm - x.prom > 10000 && x.k !== '__sd__').sort((p, q) => (q.pm - q.prom) - (p.pm - p.prom)).slice(0, 2)
+    .forEach(x => {
+      // Si el exceso es una compra puntual, no es un hábito que corregir
+      const g = n === 1 && L.filter(m => tipoKey(m) === x.k).sort((p, q) => q.amount - p.amount)[0], una = g && x.pm - g.amount <= x.prom;
+      out.push(una ? { t: `${x.nombre}: fue una compra puntual`, s: `${cleanMerchant(g.description)}, ${fmtCLP(g.amount)}. Sin ella estarías bajo tu promedio de ${fmtCLP(x.prom)}.`, b: 'Ver compras', f: `irPagina({t:'tipo',k:'${jsq(x.k)}'})` }
+        : { t: `Vuelve a tu promedio en ${x.nombre}`, s: `Son ${fmtCLP(x.pm - x.prom)} menos al mes. Lo normal en ti es ${fmtCLP(x.prom)}.`, b: 'Ver compras', f: `irPagina({t:'tipo',k:'${jsq(x.k)}'})` });
+    });
+  if (!tipos && !X.sola && X.prom && X.pm - X.prom > 10000 && !esPuntual(X))
+    out.push({ t: `Vuelve a lo normal: ${fmtCLP(X.prom)} al mes`, s: `Son ${fmtCLP(X.pm - X.prom)} menos que ${n > 1 ? 'en este período' : 'este mes'}. En un año serían ${fmtCLP((X.pm - X.prom) * 12)}.` });
+  if (eje === 'disc' || (!tipos && eje !== 'comp')) {
+    const c = {}; L.filter(x => !esCuotas(x)).forEach(m => { const q = cleanMerchant(m.description); (c[q] = c[q] || []).push(m); });
+    const r = Object.entries(c).filter(([, v]) => v.length >= 3 * Math.min(n, 3)).sort((p, q) => sumaM(q[1]) - sumaM(p[1]))[0];
+    if (r) out.push({ t: `Una vez menos en ${r[0]}`, s: `Fueron ${r[1].length} compras por ${fmtCLP(sumaM(r[1]))}. Cada una sale en promedio ${fmtCLP(sumaM(r[1]) / r[1].length)}.` });
+  }
+  if (eje === 'comp') {
+    const R = recurrentes(X.D, x => filtro(x) && !/Deuda internacional|Costos del banco/.test(x.category || '')), s = R.reduce((q, r) => q + r.v, 0);
+    if (R.length) out.push({ t: 'Revisa lo que se cobra todos los meses', s: `${lista(R.slice(0, 5).map(r => `${r.c} ${fmtCLP(r.v)}`).concat(R.length > 5 ? [`${R.length - 5} más`] : []))}. Suman ${fmtCLP(s)} al mes, unos ${fmtCLP(s * 12)} al año. ¿Los usas todos?` });
+    const banco = X.D.all.slice(-12).flatMap(m => m.movements || []).filter(x => esGasto(x) && x.category === 'FINANZAS > Costos del banco' && filtro(x));
+    if (sumaM(banco) > 0) out.push({ t: 'Pregunta por los costos del banco', s: `En tus últimos ${Math.min(12, X.D.all.length)} meses pagaste ${fmtCLP(sumaM(banco))} en comisiones y otros costos. A veces los rebajan si lo pides.` });
+  }
+  // Cuotas: solo desde el último mes elegido, para no contar dos veces la misma compra
+  const ult = X.D.sel[X.D.sel.length - 1], q = L.filter(m => m._mes.id === ult.id).map(m => ({ m, c: esCuotas(m) })).filter(z => z.c && z.c.n < z.c.de);
+  if (q.length) {
+    const falta = q.reduce((s, z) => s + z.m.amount * (z.c.de - z.c.n), 0), p = q.slice().sort((x, y) => (x.c.de - x.c.n) - (y.c.de - y.c.n))[0], r = p.c.de - p.c.n;
+    out.push({ t: 'Tienes cuotas corriendo', s: `Quedan ${fmtCLP(falta)} en ${q.length} ${q.length === 1 ? 'compra' : 'compras'}. ${cleanMerchant(p.m.description)} termina en ${r} ${r === 1 ? 'mes' : 'meses'} y te libera ${fmtCLP(p.m.amount)} al mes.` });
+  }
+  return out;
+}
+
+/* ── Piezas ── */
+function miniMeses(serie, color) {
+  const mx = Math.max(1, ...serie.map(s => s.v));
+  return `<div class="mini">${serie.map((s, i) => `<button class="${s.on ? 'on' : ''}" onclick="setSelectedMonths(['${s.m.id}'])" aria-label="${escapeHtml(shortMonthLabel(s.m))}: ${fmtCLP(s.v)}" title="${escapeHtml(shortMonthLabel(s.m))} · ${fmtCLP(s.v)}">
+    <i style="height:${Math.max(s.v ? 3 : 1, s.v / mx * 100).toFixed(1)}%;background:${color}"></i><small>${(serie.length - 1 - i) % (serie.length > 12 ? 3 : 1) ? '' : MONTH_NAMES[s.m.monthNum] || ''}</small></button>`).join('')}</div>`;
+}
+function filasMovs(L) {
+  const o = L.slice().sort(_pagOrden === 'monto' ? (x, y) => y.amount - x.amount : (x, y) => (y.date || '').localeCompare(x.date || ''));
+  const ver = _pagTodos ? o : o.slice(0, 10), varios = selectedMonths().length > 1;
+  return `<div class="card-h"><div class="card-title">Movimientos <span class="pg-n">${o.length}</span></div>
+      ${o.length > 3 ? `<div class="seg"><button class="${_pagOrden === 'monto' ? 'on' : ''}" onclick="_pagOrden='monto';renderResumen()">Más caros</button><button class="${_pagOrden !== 'monto' ? 'on' : ''}" onclick="_pagOrden='fecha';renderResumen()">Recientes</button></div>` : ''}</div>` +
+    ver.map(m => { const c = esCuotas(m);
+      return `<button class="pm" onclick="openMovDetail('${m._mes.id}','${m.id}')"><span class="pm-d">${m.date ? fmtDate(m.date) : '—'}</span>
+        <span class="pm-n">${escapeHtml(cleanMerchant(m.description))}<small>${[varios ? shortMonthLabel(m._mes) : '', c ? `cuota ${c.n} de ${c.de}` : '', _pag.t === 'eje' && m.category ? catCorta(m.category) : '', m.comment || ''].filter(Boolean).map(escapeHtml).join(' · ')}</small></span>
+        <span class="pm-v">${fmtCLP(m.amount)}</span></button>`; }).join('') +
+    (o.length > 10 ? `<button class="r2-link tc-mas" onclick="_pagTodos=!_pagTodos;renderResumen()">${_pagTodos ? 'Ver menos' : `Ver los ${o.length - 10} que faltan`}</button>` : '');
+}
+const tarjetaPg = (tit, cuerpo) => `<div class="card r2-card"><div class="card-h"><div class="card-title">${tit}</div></div>${cuerpo}</div>`;
+function cabeza(nombre, sub, X, color) {
+  const tot = totalGasto(X.D.movs) || 1;
+  return `<div class="pg-h"><h2><i class="r2-dot" style="background:${color}"></i>${escapeHtml(nombre)}</h2><p>${sub}</p>
+    <div class="pg-v">${fmtCLP(X.pm)}${X.n > 1 ? '<small>al mes</small>' : ''}</div>
+    <div class="pg-s">${(X.tot / tot * 100).toFixed(0)}% de ${soloMio() ? 'tu gasto' : 'lo que pasó por la tarjeta'}${X.n > 1 ? ` · ${fmtCLP(X.tot)} en ${X.n} meses` : ''}</div></div>`;
+}
+function bloquesAnalisis(X, tipos, eje, filtro) {
+  const A = analisisDe(X, tipos), R = recomendaciones(X, tipos, eje, filtro);
+  return tarjetaPg('Qué pasó', (A.length ? `<ul class="pg-a">${A.map(t => `<li>${t}</li>`).join('')}</ul>` : '<div class="r2-axd">Todavía no hay meses suficientes para comparar.</div>') + miniMeses(X.serie, tipos ? EJES[eje].c : tipoInfo(_pag.k).color)) +
+    tarjetaPg('Qué puedes hacer', R.length ? R.map(r => `<div class="rec"><b>${escapeHtml(r.t)}</b><p>${escapeHtml(r.s)}</p>${r.b ? `<button class="r2-link" onclick="${r.f}">${r.b}</button>` : ''}</div>`).join('')
+      : `<div class="r2-axd">${X.sola ? 'Fue algo puntual. No hay un hábito que ajustar.' : 'Nada que ajustar por ahora.'}</div>`);
+}
+
+/* ── Páginas ── */
+function renderPagina(D) {
+  const el = document.getElementById('r2Pag');
+  if (_pag.t === 'cobrar') { el.innerHTML = paginaCobrar(); return; }
+  if (_pag.t === 'eje' && _pag.k === 'sd') { el.innerHTML = paginaPendientes(D); return; }
+  const esEje = _pag.t === 'eje', filtro = esEje ? x => axisOf(x.category) === _pag.k : x => x.category === _pag.k;
+  const X = datosDe(D, filtro), T = esEje ? tiposDe(X) : null, info = esEje ? null : tipoInfo(_pag.k), eje = esEje ? _pag.k : info.eje;
+  let lado;
+  if (esEje) {
+    const con = T.filter(x => x.v > 0);
+    lado = con.length ? tarjetaPg('Por tipo', filasTipos(con)) : '';
+  } else {
+    const c = {}; X.L.forEach(m => { const q = cleanMerchant(m.description); (c[q] = c[q] || []).push(m); });
+    const C = Object.entries(c).map(([q, l]) => ({ q, n: l.length, v: sumaM(l) })).sort((x, y) => y.v - x.v).slice(0, 6), mx = C.length ? C[0].v : 1;
+    lado = C.length ? tarjetaPg('Dónde', C.map(x => `<div class="tc tc-fijo"><span class="tc-n">${escapeHtml(x.q)}</span><span class="tc-c"><em>${x.n} ${x.n === 1 ? 'vez' : 'veces'}</em></span><span class="tc-v">${fmtCLP(x.v)}</span>
+      <span class="tc-bar"><i style="width:${(x.v / mx * 100).toFixed(1)}%;background:${info.color}"></i></span></div>`).join('')) : '';
+  }
+  el.innerHTML = (esEje ? cabeza(EJES[_pag.k].n, EJES[_pag.k].d + '.', X, EJES[_pag.k].c)
+      : cabeza(info.nombre, `${escapeHtml(info.grupo)} · <button class="r2-link" onclick="irPagina({t:'eje',k:'${eje}'})">${EJES[eje].n}</button>`, X, info.color)) +
+    `<div class="pg-g"><div>${bloquesAnalisis(X, T, eje, filtro)}</div><div>${lado}<div class="card r2-card">${X.L.length ? filasMovs(X.L) : '<div class="r2-axd">Sin movimientos en este período.</div>'}</div></div></div>`;
+}
+
+/* ── Sin categorizar: agrupado por comercio, SOLO de los meses que se están mirando ── */
+const _grupos = { pag: [], movs: [] };
+let _grAbierto = null;
+function gruposHTML(donde, months) {
+  const o = {};
+  months.forEach(mes => (mes.movements || []).filter(m => !m.category && !m.excluded).forEach(m => {
+    const k = merchKey(m) || (m.description || '').slice(0, 20); (o[k] = o[k] || []).push({ mes, m });
+  }));
+  const G = _grupos[donde] = Object.entries(o).map(([k, items]) => ({ k, items, v: items.reduce((s, i) => s + i.m.amount, 0) })).sort((x, y) => y.v - x.v);
+  if (!G.length) return '<div class="rg-vacio">Todo clasificado en este período.</div>';
+  return G.map((g, i) => {
+    const hist = getCommerceHistory(g.k), par = hist.length ? null : parecidoA(g.items[0].m), nota = (state.groupNotes || {})[g.k], id = donde + ':' + g.k, on = _grAbierto === id;
+    const sug = hist.length ? hist.map(h => h.cat) : par ? [par.cat] : [];
+    return `<div class="gr"><button class="gr-h" aria-expanded="${on}" onclick="abrirGrupo('${donde}',${i})"><span class="gr-n">${escapeHtml(cleanMerchant(g.items[0].m.description))}<small>${g.items.length === 1
+        ? `${fmtDate(g.items[0].m.date)}${months.length > 1 ? ' · ' + escapeHtml(shortMonthLabel(g.items[0].mes)) : ''}` : g.items.length + ' cargos'}${nota ? ' · ' + escapeHtml(nota) : ''}</small></span><span class="gr-v">${fmtCLP(g.v)}</span></button>
+      ${on ? `<div class="r2-in">${g.items.map(({ mes, m }) => `<button class="r2-row" onclick="openMovDetail('${mes.id}','${m.id}')"><span><em>${fmtDate(m.date)}${months.length > 1 ? ' · ' + escapeHtml(shortMonthLabel(mes)) : ''}</em>${escapeHtml(m.comment || m.description)}</span><span class="r2-axa">${fmtCLP(m.amount)}</span></button>`).join('')}</div>` : ''}
+      <div class="gr-s">${sug.map(c => `<button class="gr-c" onclick="aplicarGrupo('${donde}',${i},'${jsq(c)}')">${escapeHtml(catCorta(c))}${par ? '<small>¿quizás?</small>' : ''}</button>`).join('')}
+        <button class="gr-c gr-o" onclick="elegirGrupo('${donde}',${i})">${sug.length ? 'Otro' : 'Elegir tipo'}</button></div></div>`;
+  }).join('');
+}
+function abrirGrupo(donde, i) {
+  const id = donde + ':' + _grupos[donde][i].k; _grAbierto = _grAbierto === id ? null : id;
+  donde === 'pag' ? renderResumen() : renderUncategorized();
+}
+function aplicarGrupo(donde, i, cat) {
+  const g = _grupos[donde][i]; if (!g) return;
+  g.items.forEach(({ mes, m }) => { const x = state.months[mes.id] && state.months[mes.id].movements.find(y => y.id === m.id); if (x) { x.category = cat; delete x.autoUncertain; } });
+  if (g.k) { if (!state.rules) state.rules = {}; state.rules[g.k] = cat; }
+  const quedan = sortedMonths().reduce((s, m) => s + (m.movements || []).filter(x => !x.category && !x.excluded && merchKey(x) === g.k).length, 0);
+  saveState(); renderAll();
+  toast(`✓ ${g.items.length} en ${catCorta(cat)}${quedan ? `. Quedan ${quedan} iguales en otros meses` : ''}`);
+}
+function elegirGrupo(donde, i) {
+  const g = _grupos[donde][i]; if (!g) return;
+  openCatModal(g.items[0].m.id, g.items[0].mes.id); _modalContext.grupo = { donde, i };
+}
+function paginaPendientes(D) {
+  const X = datosDe(D, x => !x.category), sel = selectedMonths(), ids = new Set(sel.map(m => m.id));
+  const n = sel.reduce((s, m) => s + (m.movements || []).filter(x => !x.category && !x.excluded).length, 0);
+  const fuera = sortedMonths().filter(m => !ids.has(m.id)).reduce((s, m) => s + (m.movements || []).filter(x => !x.category && !x.excluded).length, 0);
+  return `<div class="pg-h"><h2><i class="r2-dot" style="background:var(--text-3)"></i>Sin categorizar</h2><p>${n ? `${n} ${n === 1 ? 'cargo' : 'cargos'} en ${sel.length === sortedMonths().length ? 'todos tus meses' : etiquetaPeriodo()}.` : ''} Toca el tipo y se aplica a todos los del mismo comercio en este período.</p>
+      <div class="pg-v">${fmtCLP(X.tot)}</div></div>
+    <div class="card r2-card">${gruposHTML('pag', sel)}</div>
+    ${fuera ? `<div class="rg-note">Hay ${fuera} más en otros meses. <button class="r2-link" onclick="selectAllMonths()">Ver todos</button></div>` : ''}`;
+}
+
+/* ── Por cobrar de los meses anteriores ── */
+function mesesSinDefinir(excluir) {
+  const ids = new Set((excluir || []).map(m => m.id));
+  return sortedMonths().filter(m => !ids.has(m.id)).reverse().map(mes => {
+    const P = Object.entries(deudasDe([mes])).map(([p, d]) => ({ p, n: d.filter(x => x.pend).length, v: sumar(d, 'pend') })).filter(x => x.n && x.v > 0).sort((x, y) => y.v - x.v);
+    return { mes, P, v: P.reduce((s, x) => s + x.v, 0) };
+  }).filter(x => x.v > 0);
+}
+function paginaCobrar() {
+  const M = mesesSinDefinir(), por = {};
+  M.forEach(x => x.P.forEach(q => { (por[q.p] = por[q.p] || { v: 0, n: 0 }).v += q.v; por[q.p].n += q.n; }));
+  const tot = M.reduce((s, x) => s + x.v, 0), G = Object.entries(por).sort((x, y) => y[1].v - x[1].v);
+  const cab = `<div class="pg-h"><h2>Por cobrar</h2><p>Todos los meses que tienen cargos de otros sin marcar.</p><div class="pg-v">${fmtCLP(tot)}</div></div>`;
+  if (!M.length) return cab + '<div class="card r2-card"><div class="rg-vacio">Nada pendiente. Todo lo de otros está marcado.</div></div>';
+  return cab + `<div class="pg-g"><div>${tarjetaPg('Por persona', `<p class="cg-p">Si ya te pagaron todo lo antiguo, márcalo de una vez.</p>` + G.map(([p, x]) => `<div class="cb"><span>${escapeHtml(p)}<small>${x.n} ${x.n === 1 ? 'cargo' : 'cargos'}</small></span><i>${fmtCLP(x.v)}</i>
+      <button class="ghost" data-p="${escapeHtml(p)}" onclick="abrirCobro(this.dataset.p,sortedMonths().map(m=>m.id))">Marcar</button></div>`).join(''))}</div>
+    <div>${tarjetaPg('Mes a mes', M.map(({ mes, P }) => `<div class="cb-m">${escapeHtml(mes.label || shortMonthLabel(mes))}</div>` + P.map(x => `<div class="cb"><span>${escapeHtml(x.p)}<small>${x.n} ${x.n === 1 ? 'cargo' : 'cargos'}</small></span><i>${fmtCLP(x.v)}</i>
+      <button class="ghost" data-p="${escapeHtml(x.p)}" onclick="abrirCobro(this.dataset.p,['${mes.id}'])">Marcar</button></div>`).join('')).join(''))}</div></div>`;
+}
+
+/* ============================================================
    PRÉSTAMOS: plata que prestaste o te prestaron, fuera de la tarjeta
    ============================================================
    Vive en state.prestamos (documento principal, sin regla nueva):
@@ -5707,7 +5776,7 @@ function renderPrestamos() {
 
   const tarjeta = Object.values(deudasDe(sortedMonths())).reduce((s, D) => s + Math.max(0, sumar(D, 'pend')), 0);
   document.getElementById('preTarjeta').innerHTML = tarjeta
-    ? `Aparte, hay ${fmtCLP(tarjeta)} por cobrar de cargos de la tarjeta. <button class="r2-link" onclick="switchTab('resumen');selectAllMonths();setTimeout(()=>document.getElementById('r2CobrarCard').scrollIntoView({behavior:'smooth',block:'center'}),350)">Ver</button>` : '';
+    ? `Aparte, hay ${fmtCLP(tarjeta)} por cobrar de cargos de la tarjeta. <button class="r2-link" onclick="irPagina({t:'cobrar'})">Ver</button>` : '';
 }
 
 /* ── Nuevo ── */
@@ -5853,6 +5922,8 @@ document.querySelectorAll('.tab').forEach(t => {
 });
 
 function switchTab(tabId) {
+  // Tocar "Resumen" estando en una de sus páginas vuelve a la portada
+  if (tabId === 'resumen' && _pag && document.getElementById('tab-resumen').classList.contains('active')) { _homeY = 0; irPortada(); }
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
   const tabEl = document.querySelector(`.tab[data-tab="${tabId}"]`);

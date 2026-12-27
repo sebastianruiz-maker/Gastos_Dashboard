@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500;700&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202612272">
+  <link rel="stylesheet" href="styles.css?v=202612273">
 </head>
 <body data-theme="dark">
 
@@ -151,47 +151,40 @@
     <button class="primary" onclick="document.getElementById('fileInput').click()">Cargar archivos</button>
   </div>
     <div class="tab-content active" id="tab-resumen">
-    <!-- Filtro fijo de período -->
-    <div class="card r2-card cur-card" id="r2Curso" style="display:none">
-      <div class="card-h"><div class="card-title">Lo que viene</div><div class="card-sub">Toca para ver</div></div>
-      <div id="r2CursoL"></div>
-    </div>
-    <div class="period-bar" id="periodBar" style="display:none">
-      <div class="period-top">
-        <div class="period-years" id="periodYears"></div>
-        <div class="period-summary" id="periodSummary"></div>
+    <!-- Filtro de período: siempre arriba -->
+    <div class="pb" id="periodBar" style="display:none">
+      <div class="pb-in">
+        <button class="pb-b" id="pbBack" onclick="volverPagina()" aria-label="Volver" hidden><svg viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6"/></svg><span>Volver</span></button>
+        <button class="pb-b pb-a" id="pbPrev" onclick="moverMes(-1)" aria-label="Mes anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button class="pb-sel" id="pbSel" onclick="abrirPeriodo()" aria-expanded="false" aria-controls="pbPanel"><span id="pbL"></span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button class="pb-b pb-a" id="pbNext" onclick="moverMes(1)" aria-label="Mes siguiente"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <div class="seg" id="r2Vista" role="group" aria-label="Qué gasto mostrar"><button data-v="mio" onclick="setVista(true)">Lo mío</button><button data-v="todo" onclick="setVista(false)">Tarjeta</button></div>
       </div>
-      <div class="period-months" id="periodMonths"></div>
+      <div class="pb-panel" id="pbPanel" hidden></div>
     </div>
 
     <div id="resumenV2" style="display:none">
-      <div class="r2-top">
-      <div class="r2-hero">
-        <div class="r2-hk"><div class="r2-k" id="r2HeroK">Gasto del período</div>
-          <div class="seg" id="r2Vista" role="group" aria-label="Qué gasto mostrar"><button data-v="mio" onclick="setVista(true)">Lo mío</button><button data-v="todo" onclick="setVista(false)">Toda la tarjeta</button></div></div>
-        <div class="r2-v" id="r2HeroV"></div>
-        <div class="r2-d" id="r2HeroD"></div>
-        <div class="r2-ajeno" id="r2Ajeno"></div>
-        <div class="r2-strip" id="r2Strip" style="display:none"></div>
-      </div>
-
-      <div class="r2-lead">
-        <div class="r2-lead-t">De todo eso, puedes mover</div>
-        <div class="r2-lead-v" id="r2LeadV"></div>
-        <div class="r2-lead-s" id="r2LeadS"></div>
-      </div>
-      </div>
-
-      <div class="r2-g2">
-      <div class="card r2-card">
-        <div class="card-h"><div class="card-title">En qué se divide</div><div class="card-sub">Toca para abrir</div></div>
-        <div id="r2Ejes"></div>
-      </div>
-
-      <div class="card r2-card" id="r2CobrarCard" style="display:none">
-        <div class="card-h"><div class="card-title">Por cobrar</div><div class="card-sub">Toca un nombre</div></div>
-        <div id="r2Cobrar"></div>
-      </div>
+    <div id="r2Pag" hidden></div>
+    <div id="r2Home">
+      <div class="hm">
+        <div class="card r2-card hm-g">
+          <div class="r2-k" id="r2HeroK">Tu gasto</div>
+          <div class="r2-v" id="r2HeroV"></div>
+          <div class="r2-d" id="r2HeroD"></div>
+          <div id="r2Ejes"></div>
+          <div class="r2-ajeno" id="r2Ajeno"></div>
+          <details class="cart" id="r2Cartola"><summary><span id="r2CartolaT"></span><svg class="fl" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary><div class="r2-strip" id="r2Strip"></div></details>
+        </div>
+        <div class="hm-l">
+          <div class="card r2-card" id="r2CobrarCard" style="display:none">
+            <div class="card-h"><div class="card-title">Por cobrar</div></div>
+            <div id="r2Cobrar"></div>
+          </div>
+          <div class="card r2-card" id="r2Curso" style="display:none">
+            <div class="card-h"><div class="card-title">Lo que viene</div></div>
+            <div id="r2CursoL"></div>
+          </div>
+        </div>
       </div>
 
       <div class="card r2-card">
@@ -204,9 +197,10 @@
       </div>
 
       <div class="card r2-card">
-        <div class="card-h"><div class="card-title" id="r2TmT">Tipo de compra</div><div class="card-sub" id="r2TmS"></div></div>
-        <div class="tc-g"><div id="r2Tm"></div><div class="tc-pc" id="r2TmDet"></div></div>
+        <div class="card-h"><div class="card-title">Tipo de compra</div><div class="card-sub" id="r2TmS"></div></div>
+        <div id="r2Tm"></div>
       </div>
+    </div>
     </div>
 
     <!-- Análisis financiero: solo con un mes elegido -->
@@ -242,7 +236,7 @@
     <div class="toolbar" id="monthToolbar" style="display:none">
       <div class="toolbar-group">
         <label>Mes</label>
-        <select id="monthSelect" onchange="renderMonth()"></select>
+        <select id="monthSelect" onchange="renderMonth();renderUncategorized()"></select>
       </div>
       <div class="toolbar-group">
         <div class="divider"></div>
@@ -283,9 +277,7 @@
         <div class="card-title">Clasificar en bloque</div>
         <div class="card-sub" id="uncatCount">0 items</div>
       </div>
-      <p style="color:var(--text-2); font-size:12px; margin-bottom:16px">
-        Agrupados por comercio, de todos los meses. Al categorizar uno, la app aprende y aplica la regla a los similares.
-      </p>
+      <p class="cg-p" id="uncatNota"></p>
       <div id="uncatList"></div>
     </div>
 
@@ -387,7 +379,7 @@
   </div>
 
 
-<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 27-12 b</div>
+<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 27-12 c</div>
 </div>
 
 <!-- BOTTOM NAV — solo mobile -->
@@ -431,6 +423,9 @@
     </button>
     <button class="ghost" style="justify-content:flex-start; gap:10px; padding:12px 14px" onclick="toggleMobileActions(); openSyncModal()">
       <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Exportar
+    </button>
+    <button class="ghost" style="justify-content:flex-start; gap:10px; padding:12px 14px" onclick="document.getElementById('importInput').click(); toggleMobileActions()">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg> Importar
     </button>
     <button class="ghost" style="justify-content:flex-start; gap:10px; padding:12px 14px" onclick="openSettings(); toggleMobileActions()">
       <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> Config
@@ -794,9 +789,9 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="app.js?v=202612272"></script>
+<script src="app.js?v=202612273"></script>
 
 <!-- Firebase — al final para que el listener ya esté registrado -->
-<script type="module" src="firebase-init.js?v=202612272"></script>
+<script type="module" src="firebase-init.js?v=202612273"></script>
 </body>
 </html>
