@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500;700&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261227">
 </head>
 <body data-theme="dark">
 
@@ -151,6 +151,10 @@
   </div>
     <div class="tab-content active" id="tab-resumen">
     <!-- Filtro fijo de período -->
+    <div class="card r2-card cur-card" id="r2Curso" style="display:none">
+      <div class="card-h"><div class="card-title">Lo que viene</div><div class="card-sub">Toca para ver</div></div>
+      <div id="r2CursoL"></div>
+    </div>
     <div class="period-bar" id="periodBar" style="display:none">
       <div class="period-top">
         <div class="period-years" id="periodYears"></div>
@@ -162,9 +166,11 @@
     <div id="resumenV2" style="display:none">
       <div class="r2-top">
       <div class="r2-hero">
-        <div class="r2-k" id="r2HeroK">Gasto del período</div>
+        <div class="r2-hk"><div class="r2-k" id="r2HeroK">Gasto del período</div>
+          <div class="seg" id="r2Vista" role="group" aria-label="Qué gasto mostrar"><button data-v="mio" onclick="setVista(true)">Lo mío</button><button data-v="todo" onclick="setVista(false)">Toda la tarjeta</button></div></div>
         <div class="r2-v" id="r2HeroV"></div>
         <div class="r2-d" id="r2HeroD"></div>
+        <div class="r2-ajeno" id="r2Ajeno"></div>
         <div class="r2-strip" id="r2Strip" style="display:none"></div>
       </div>
 
@@ -197,10 +203,8 @@
       </div>
 
       <div class="card r2-card">
-        <div class="card-h"><div class="card-title" id="r2TmT">Tipo de compra</div><div class="card-sub">Toca un bloque</div></div>
-        <div class="r2-tm" id="r2Tm"></div>
-        <div class="r2-leg" id="r2TmLeg"></div>
-        <div class="r2-det" id="r2TmDet"></div>
+        <div class="card-h"><div class="card-title" id="r2TmT">Tipo de compra</div><div class="card-sub" id="r2TmS"></div></div>
+        <div class="tc-g"><div id="r2Tm"></div><div class="tc-pc" id="r2TmDet"></div></div>
       </div>
     </div>
 
@@ -367,7 +371,7 @@
   </div>
 
 
-<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos</div>
+<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 27-12</div>
 </div>
 
 <!-- BOTTOM NAV — solo mobile -->
@@ -731,9 +735,9 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=20261227"></script>
 
 <!-- Firebase — al final para que el listener ya esté registrado -->
-<script type="module" src="firebase-init.js"></script>
+<script type="module" src="firebase-init.js?v=20261227"></script>
 </body>
 </html>
