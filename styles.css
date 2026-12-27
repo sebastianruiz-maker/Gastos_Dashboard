@@ -2756,3 +2756,38 @@ button.r2-hl { min-height: 46px; align-items: center; }
 .pb.sin-mes .pb-sel, .pb.sin-mes .pb-a, .pb.sin-mes .seg { display: none; }
 .pb.sin-mes #pbBack { display: inline-flex; align-items: center; gap: 7px; width: auto; padding: 0 12px 0 6px; font-size: 14px; }
 .pb.sin-mes #pbBack span { display: inline; }
+
+/* ── Divisiones por revisar ── */
+.rp { box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 0; background: none; border: none; border-bottom: 1px solid var(--line); border-radius: 0; font: 13.5px/1.3 var(--sans); color: var(--text-2); text-align: left; }
+.rp:hover { background: none; }
+.rp span { font: 12.5px/1.3 var(--mono); }
+.rp b { font-weight: 400; } .rp b.rp-o { color: var(--accent-2); font-weight: 600; }
+.rp-q { font: 600 14.5px/1.4 var(--sans); margin: 18px 0 10px; }
+.rp-b { display: block; width: 100%; min-height: 56px; text-align: left; padding: 10px 14px; margin-bottom: 8px; border: 1px solid var(--accent); border-radius: 11px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); white-space: normal; }
+.rp-b b { display: block; font: 600 14px/1.35 var(--sans); } .rp-b small { font-size: 12.5px; font-weight: 400; color: var(--text-2); }
+.rp-x { border-color: var(--line-2); background: none; margin-bottom: 0; }
+.cob-it small { font-size: 12px; color: var(--text-3); }
+.alerta + .alerta { margin-top: -4px; }
+#repModal h3 { margin-bottom: 12px; }
+.rp b { text-align: right; }
+.rp span { font-family: var(--sans); font-size: 13px; }
+.rp b { white-space: nowrap; }
+
+/* ── Ventanas: siempre sobre el menú de abajo y con los botones a la vista ── */
+.modal-backdrop { z-index: 320; }
+#abModal { z-index: 330; }
+.toast { z-index: 400; }
+.modal { max-height: min(88vh, calc(100vh - 32px)); max-height: min(88dvh, calc(100dvh - 32px)); overscroll-behavior: contain; }
+.md-modal { padding-bottom: 0; }
+.md-modal .modal-actions { position: sticky; bottom: 0; background: var(--bg-2); margin: 18px -24px 0; padding: 14px 24px 18px; z-index: 5; }
+@media (max-width: 640px) {
+  body:has(.modal-backdrop.visible) .bottom-nav { display: none; }
+  .modal-backdrop { padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
+  .md-modal .modal-actions, .modal-actions { margin: 16px -16px 0; padding: 12px 16px 14px; }
+  .modal-actions button { min-height: 46px; }
+}
+.md-blk .rp { border-color: color-mix(in srgb, var(--yellow) 30%, transparent); }
+.modal:has(> .modal-actions) { padding-bottom: 0; }
+@media (min-width: 641px) { .modal > .modal-actions { position: sticky; bottom: 0; background: var(--bg-2); margin: 18px -24px 0; padding: 14px 24px 18px; z-index: 5; } }
+#savingsGoalModal input:not([type="checkbox"]), #savingsGoalModal select { width: 100%; min-width: 0; box-sizing: border-box; }
+#savingsGoalModal div { min-width: 0; }

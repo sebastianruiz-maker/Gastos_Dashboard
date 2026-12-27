@@ -1111,7 +1111,7 @@ function renderPeriodBar() {
   bar.style.display = 'block';
   const S = selectedMonths(), sel = new Set(S.map(m => m.id)), et = etiquetaPeriodo(), i = all.findIndex(m => m.id === S[0].id);
   document.getElementById('pbBack').hidden = !_pag;
-  bar.classList.toggle('sin-mes', !!_pag && _pag.t === 'cobrar');   // esa página muestra todos los meses
+  bar.classList.toggle('sin-mes', !!_pag && ['cobrar', 'repartos'].includes(_pag.t));   // esa página muestra todos los meses
   document.getElementById('pbL').textContent = et;
   document.getElementById('pbPrev').disabled = S.length !== 1 || i === 0;
   document.getElementById('pbNext').disabled = S.length !== 1 || i === all.length - 1;
@@ -1360,9 +1360,12 @@ function renderCobrar() {
     .filter(x => x.pend || x.pago || x.cond).sort((x, y) => y.pend - x.pend);
   const viejos = mesesSinDefinir(sel), fuera = viejos.reduce((s, x) => s + x.v, 0);
   const card = document.getElementById('r2CobrarCard');
-  card.style.display = L.length || fuera ? '' : 'none';
+  const disp = repartosDisparejos().length;
+  card.style.display = L.length || fuera || disp || (state.persons || []).length > 1 ? '' : 'none';
   document.getElementById('r2Cobrar').innerHTML = (fuera ? `<button class="alerta" onclick="irPagina({t:'cobrar'})"><span><b>${viejos.length === 1 ? escapeHtml(nombreMes(viejos[0].mes)) + ' está' : viejos.length + ' meses están'} sin definir</b>
-      Son ${fmtCLP(fuera)} de otros. Marca si te pagaron.</span>${FLECHA}</button>` : '') + L.map(({ p, D, pend }) => {
+      Son ${fmtCLP(fuera)} de otros. Marca si te pagaron.</span>${FLECHA}</button>` : '') +
+    (disp ? `<button class="alerta" onclick="irPagina({t:'repartos'})"><span><b>${disp === 1 ? 'Una compra está dividida' : disp + ' compras están divididas'} distinto según el mes</b>
+      Revisa si las otras cuotas también se comparten.</span>${FLECHA}</button>` : '') + L.map(({ p, D, pend }) => {
     const debe = D.filter(d => d.pend).sort(ordenCargos), n = debe.length;
     const on = _cobOpen.has(p), P = escapeHtml(p);
     const lotes = {}; D.filter(d => d.c).forEach(d => (lotes[d.c.lote] = lotes[d.c.lote] || []).push(d));
@@ -1379,7 +1382,8 @@ function renderCobrar() {
   }).join('') +
     (L.length ? `<div class="r2-tot"><span>${sumar(L, 'pend') ? 'Te deben' : 'Nada pendiente'}</span><i>${fmtCLP(sumar(L, 'pend'))}</i></div>` : '') +
     (sumar(L, 'pago') || sumar(L, 'cond') ? `<div class="r2-axd">Ya te pagaron ${fmtCLP(sumar(L, 'pago'))}${sumar(L, 'cond') ? ` y perdonaste ${fmtCLP(sumar(L, 'cond'))}` : ''}.</div>` : '') +
-    (!L.length ? '<div class="r2-axd">En este período no hay cargos de otros.</div>' : '');
+    (!L.length ? '<div class="r2-axd">En este período no hay cargos de otros.</div>' : '') +
+    `<button class="ghost cob-btn" onclick="irPagina({t:'repartos'})">Analizar divisiones</button>`;
 }
 
 /* ── Ventana "Marcar pagado" ── */
@@ -1948,12 +1952,13 @@ function responderCarga(si) {
 async function handleFileLoad(event) {
   const files = Array.from(event.target.files);
   if (!files.length) return;
-  let totalAuto = 0, totalManual = 0, totalUncertain = 0, monthsLoaded = [], actualizados = [], cancelados = 0;
+  let totalAuto = 0, totalManual = 0, totalUncertain = 0, monthsLoaded = [], actualizados = [], heredados = [], cancelados = 0;
 
   for (const file of files) {
     try {
       const monthData = await parseExcelFile(file);
       const stats = applyAutoCategorize(monthData.movements);
+      heredados.push(...heredarReparto(monthData));
       // Dos bancos pueden tener el mismo mes: cada uno va en su propio documento
       const otro = state.months[monthData.id];
       if (otro && (otro.bank || '') !== (monthData.bank || '')) monthData.id += monthData.bank === 'falabella' ? 'F' : 'B';
@@ -1986,7 +1991,7 @@ async function handleFileLoad(event) {
   if (monthsLoaded.length) {
     let msg = `✓ ${monthsLoaded.length} mes(es) · ${totalAuto} auto-categorizado(s) · ${totalManual} pendientes`;
     if (totalUncertain > 0) msg += ` · ${totalUncertain} marcados con * para revisar`;
-    toast(msg);
+    toast(msg + (heredados.length ? ` · siguen divididas: ${lista([...new Set(heredados)])}` : ''));
   }
   renderAll();
 }
@@ -3115,7 +3120,8 @@ function setPerson(monthId, movId, person, event) {
     mov.personSplit = null;
   }
   saveState();
-  renderMonth();
+  renderAll();
+  if (!event.shiftKey) preguntarReparto(movId);
 }
 
 /* ============================================================
@@ -3331,7 +3337,8 @@ function applySplit() {
 
   saveState();
   closeModal('splitModal');
-  renderMonth();
+  renderAll();
+  preguntarReparto(movId);
 }
 
 function clearSplit() {
@@ -3344,7 +3351,8 @@ function clearSplit() {
   if (!mov.person) mov.person = state.persons[0];
   saveState();
   closeModal('splitModal');
-  renderMonth();
+  renderAll();
+  preguntarReparto(movId);
 }
 
 let _modalContext = null;
@@ -4988,6 +4996,10 @@ function openMovDetail(monthId, movId) {
       ${cadena.length > 1 ? `<div class="md-chain">${cadena.map(c =>
         `<span class="${c.yo ? 'yo' : ''}">${c.n}/${t}<i>${escapeHtml(c.mes)}</i></span>`).join('')}</div>` : ''}</div>`;
   }
+  // La misma compra dividida distinto en otros meses: se muestra cuáles
+  const disp = repartosDisparejos().find(q => q.L.some(z => z.m.id === movId));
+  if (disp) h += `<div class="md-blk dud"><div class="md-bt">No está dividida igual todos los meses</div>${tramos(porDecidir(disp))}
+      <div class="md-acts"><button class="primary" onclick="closeMovDetail();irPagina({t:'repartos'})">Revisar</button></div></div>`;
 
   // Sugerencia con su razón
   const conCat = out.filter(({ x }) => x.category && !isAdjustment(x.category));
@@ -5024,6 +5036,7 @@ function openMovDetail(monthId, movId) {
            <div class="md-br">No hay nada parecido en tu historial. Clasifícalo una vez y la próxima te lo sugiero.</div></div>`;
   }
 
+  if (!isAdjustment(mov.category)) h += `<div class="md-row"><span>Quién paga</span><button class="ghost" onclick="closeMovDetail();openSplitModal('${monthId}','${movId}')">${escapeHtml(textoReparto(firmaReparto(mov)))} ›</button></div>`;
   h += `<div class="md-row"><span>Categoría</span><button class="ghost" onclick="closeMovDetail();openCatModal('${movId}','${monthId}')">${
     escapeHtml(catCorta(mov.category))} ›</button></div>
     <div class="md-row"><label for="movFecha">Fecha</label><input type="date" class="md-date" id="movFecha" value="${mov.date || ''}" onchange="cambiarFechaMov(this)"></div>
@@ -5466,7 +5479,7 @@ if (history.state && history.state.pag) history.replaceState(null, '');
 
 function irPagina(p) {
   if (!_pag) _homeY = window.scrollY;
-  _pag = p; _pagTodos = false; _pagOrden = 'monto';
+  _pag = p; _repUlt = null; _pagTodos = false; _pagOrden = 'monto';
   history.pushState({ pag: p }, '');
   mostrarResumen(); window.scrollTo(0, 0);
 }
@@ -5480,6 +5493,12 @@ window.addEventListener('popstate', e => {
   if (!_currentUser) return;
   _pag = (e.state && e.state.pag) || null; _pagTodos = false;
   mostrarResumen(); window.scrollTo(0, _pag ? 0 : _homeY);
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const V = [...document.querySelectorAll('.modal-backdrop.visible')], b = V[V.length - 1]; if (!b) return;
+  if (b.hasAttribute('onclick')) b.click();
+  else { const c = b.querySelector('.modal-actions .ghost, .modal-actions button'); if (c) c.click(); }
 });
 const irAClasificar = () => irPagina({ t: 'eje', k: 'sd' });
 const jsq = s => escapeHtml(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
@@ -5640,6 +5659,7 @@ function bloquesAnalisis(X, tipos, eje, filtro) {
 function renderPagina(D) {
   const el = document.getElementById('r2Pag');
   if (_pag.t === 'cobrar') { el.innerHTML = paginaCobrar(); return; }
+  if (_pag.t === 'repartos') { el.innerHTML = paginaRepartos(); return; }
   if (_pag.t === 'eje' && _pag.k === 'sd') { el.innerHTML = paginaPendientes(D); return; }
   const esEje = _pag.t === 'eje', filtro = esEje ? x => axisOf(x.category) === _pag.k : x => x.category === _pag.k;
   const X = datosDe(D, filtro), T = esEje ? tiposDe(X) : null, info = esEje ? null : tipoInfo(_pag.k), eje = esEje ? _pag.k : info.eje;
@@ -5722,6 +5742,172 @@ function paginaCobrar() {
       <button class="ghost" data-p="${escapeHtml(p)}" onclick="abrirCobro(this.dataset.p,sortedMonths().map(m=>m.id))">Marcar</button></div>`).join(''))}</div>
     <div>${tarjetaPg('Mes a mes', M.map(({ mes, P }) => `<div class="cb-m">${escapeHtml(mes.label || shortMonthLabel(mes))}</div>` + P.map(x => `<div class="cb"><span>${escapeHtml(x.p)}<small>${x.n} ${x.n === 1 ? 'cargo' : 'cargos'}</small></span><i>${fmtCLP(x.v)}</i>
       <button class="ghost" data-p="${escapeHtml(x.p)}" onclick="abrirCobro(this.dataset.p,['${mes.id}'])">Marcar</button></div>`).join('')).join(''))}</div></div>`;
+}
+
+/* ============================================================
+   DIVISIÓN PAREJA: una misma compra dividida distinto según el mes
+   ============================================================
+   Dos casos: compras en cuotas, y cobros fijos mensuales (mismo comercio y monto,
+   uno por mes, 3 meses o más). Si las partes no coinciden, se PREGUNTA qué hacer.
+   Cada respuesta se recuerda en state.repartoOk[clave] = { n, d, f, fecha }:
+     d = 'todos' (se eligió una división f para todos los meses; f puede ser "solo
+         tú", o sea, dijiste que NO se divide) · 'asi' (cada mes como está)
+     n = hasta dónde se decidió: número de cuota, o año*12+mes en los fijos.
+   Lo decidido no se vuelve a preguntar, y las cuotas nuevas lo respetan.
+   ============================================================ */
+const firmaReparto = m => m.personSplit ? Object.entries(m.personSplit).filter(([, v]) => v).sort((a, b) => a[0].localeCompare(b[0])).map(([p, v]) => p + ':' + v).join('|') : (m.person || (state.persons || [])[0]) + ':100';
+function textoReparto(f) {
+  const L = f.split('|').map(x => x.split(':')), yo = (state.persons || [])[0];
+  if (L.length === 1) return L[0][0] === yo ? 'Solo tú' : 'Todo ' + L[0][0];
+  return L.sort((a, b) => (b[0] === yo) - (a[0] === yo)).map(([p, v]) => `${p === yo ? 'Tú' : p} ${v}%`).join(' · ');
+}
+const deOtros = f => f.split('|').some(x => x.split(':')[0] !== (state.persons || [])[0]);
+
+// El nombre sin lo que cambia de un mes a otro: tasa de interés, notas entre
+// paréntesis que quedaron pegadas al importar, signos y espacios
+const nombreBase = m => String(m.descriptionRaw || m.description || '').toUpperCase().replace(/\s*\([\s\S]*$/, '').replace(/TASA INT.*$/, '').replace(/[^A-Z0-9Ñ]+/g, ' ').trim();
+const kCuota = (m, c) => ['C', m.dateOrig || m.date, nombreBase(m), c.de].join('|');
+const kFijo = m => 'F|' + nombreBase(m) + '|' + m.amount;
+const nMes = mes => (mes.year || 0) * 12 + (mes.monthNum || 0);
+
+function comprasSeguidas() {
+  const o = {}, F = {};
+  sortedMonths().forEach(mes => (mes.movements || []).forEach(m => {
+    if (m.excluded || isAdjustment(m.category) || isReversa(m)) return;
+    const c = esCuotas(m), k = c ? kCuota(m, c) : kFijo(m), t = c ? o : F;
+    (t[k] = t[k] || []).push(c ? { mes, m, n: c.n, de: c.de } : { mes, m, n: nMes(mes) });
+  }));
+  const out = [];
+  Object.entries(o).forEach(([k, L]) => {
+    // Dos compras iguales el mismo día: se separan por monto (la última cuota puede variar unos pesos)
+    const G = [];
+    L.forEach(z => { const g = G.find(q => Math.abs(q[0].m.amount - z.m.amount) <= z.de && !q.some(y => y.n === z.n)); if (g) g.push(z); else G.push([z]); });
+    G.sort((p, q) => q[0].m.amount - p[0].m.amount).forEach((g, i) => out.push({ k: i ? k + '#' + i : k, L: g, cuotas: true }));
+  });
+  Object.entries(F).forEach(([k, L]) => { if (L.length >= 3 && new Set(L.map(x => x.n)).size === L.length) out.push({ k, L, cuotas: false }); });
+  out.forEach(x => x.L.sort((p, q) => p.n - q.n));
+  return out;
+}
+// Lo que falta decidir: desde el último n revisado (que queda como referencia)
+/* Una respuesta vale mientras no cambies a mano lo que ya se había decidido.
+   s = foto de cómo quedó cada mes; si ya no calza, se vuelve a preguntar. */
+const fotoReparto = (x, n) => x.L.filter(z => z.n <= n).map(z => z.n + '=' + firmaReparto(z.m)).join(';');
+function decision(x) {
+  const d = (state.repartoOk || {})[x.k]; if (!d || !d.s) return null;
+  const foto = Object.fromEntries(d.s.split(';').map(q => q.split('=')));
+  return x.L.some(z => z.n <= d.n && foto[z.n] !== undefined && foto[z.n] !== firmaReparto(z.m)) ? null : d;
+}
+const porDecidir = x => x.L.filter(z => z.n >= ((decision(x) || {}).n || 0));
+function repartosDisparejos() {
+  return comprasSeguidas().filter(x => { const f = new Set(porDecidir(x).map(z => firmaReparto(z.m))); return f.size > 1 && [...f].some(deOtros); })
+    .sort((a, b) => b.L[b.L.length - 1].mes.year * 12 + b.L[b.L.length - 1].mes.monthNum - a.L[a.L.length - 1].mes.year * 12 - a.L[a.L.length - 1].mes.monthNum);
+}
+function ponerReparto(m, f) {
+  const L = f.split('|').map(x => x.split(':'));
+  if (L.length === 1) { m.person = L[0][0]; m.personSplit = null; }
+  else { m.personSplit = Object.fromEntries(L.map(([p, v]) => [p, +v])); m.person = L[0][0]; }
+}
+function recordar(x, f) {
+  if (!state.repartoOk) state.repartoOk = {};
+  const n = x.L[x.L.length - 1].n;
+  state.repartoOk[x.k] = { n, d: f ? 'todos' : 'asi', fecha: hoyISO(), s: fotoReparto(x, n), ...(f ? { f } : {}) };
+}
+const nombreCompra = x => cleanMerchant(String(x.L[x.L.length - 1].m.description).replace(/\s+TASA INT.*$/i, '').replace(/\s*\([\s\S]*$/, ''));
+// Cambiar de opinión: se olvida la respuesta. Si ya estaba pareja, abre la división
+function cambiarDecision(k) {
+  const x = comprasSeguidas().find(q => q.k === k); if (!x) return;
+  delete state.repartoOk[k]; _repUlt = null; saveState(); renderAll();
+  if (!repartosDisparejos().some(q => q.k === k)) { const u = x.L[x.L.length - 1]; openSplitModal(u.mes.id, u.m.id); }
+  else window.scrollTo(0, 0);
+}
+const nombreDe = z => `${z.de ? `${z.n}/${z.de} · ` : ''}${nombreMes(z.mes)}`;
+
+// Meses seguidos con la misma división van en una sola fila
+function tramos(L) {
+  const T = [];
+  L.forEach(z => { const f = firmaReparto(z.m), pago = !!z.m.cobro, u = T[T.length - 1]; if (u && u.f === f && u.pago === pago) u.z.push(z); else T.push({ f, pago, z: [z] }); });
+  return T.map(({ f, pago, z }) => { const p = z[0], u = z[z.length - 1], uno = z.length === 1;
+    const cuando = uno ? nombreDe(p) : `${p.de ? `${p.n} a ${u.n} de ${p.de} · ` : ''}${nombreMes(p.mes)} a ${nombreMes(u.mes)}`;
+    const cuerpo = `<span>${escapeHtml(cuando)}</span><b class="${deOtros(f) ? 'rp-o' : ''}">${escapeHtml(textoReparto(f))}${pago ? ' · pagado' : ''}</b>`;
+    return uno ? `<button class="rp" onclick="openMovDetail('${p.mes.id}','${p.m.id}')">${cuerpo}</button>` : `<div class="rp">${cuerpo}</div>`; }).join('');
+}
+
+/* ── Página: todas las que están disparejas ── */
+let _repLista = [], _repUlt = null;
+function paginaRepartos() {
+  _repLista = repartosDisparejos();
+  const listo = _repUlt ? `<div class="cob-lote" style="margin:0 0 14px"><span><b>✓ ${escapeHtml(_repUlt.t)}</b></span><button class="r2-link" onclick="deshacerReparto()">Deshacer</button></div>` : '';
+  const T = comprasSeguidas(), nc = T.filter(x => x.cuotas).length, nf = T.length - nc, dec = T.filter(decision).sort((p, q) => (decision(q).fecha || '').localeCompare(decision(p).fecha || ''));
+  const decididas = dec.length ? `<div class="card r2-card"><div class="card-h"><div class="card-title">Lo que ya decidiste</div></div>${dec.map(x => { const d = decision(x);
+    return `<div class="cb"><span>${escapeHtml(nombreCompra(x))}<small>${d.d === 'asi' ? 'Cada mes como está' : deOtros(d.f) ? escapeHtml(textoReparto(d.f)) : 'No se divide'} · ${fmtDia(d.fecha)}</small></span><button class="ghost" data-k="${escapeHtml(x.k)}" onclick="cambiarDecision(this.dataset.k)">Cambiar</button></div>`; }).join('')}</div>` : '';
+  return `<div class="pg-h"><h2>Divisiones</h2><p>Revisé ${nc} compras en cuotas y ${nf} cobros que se repiten cada mes. ${_repLista.length
+      ? `<b>${_repLista.length} no ${_repLista.length === 1 ? 'está dividida' : 'están divididas'} igual todos los meses.</b> Elige cómo va cada una y lo recuerdo. Lo que ya marcaste como pagado no cambia.` : ''}</p></div>${listo}` +
+    (_repLista.length ? '' : '<div class="card r2-card"><div class="rg-vacio">Todo parejo. No hay nada que preguntarte.</div></div>') +
+    _repLista.map((x, i) => {
+      const u = x.L[x.L.length - 1], L = porDecidir(x), F = [...new Set(L.map(z => firmaReparto(z.m)).concat((state.persons || [])[0] + ':100'))].sort((a, b) => deOtros(b) - deOtros(a));
+      return `<div class="card r2-card"><div class="card-h"><div class="card-title">${escapeHtml(nombreCompra(x))}</div><div class="card-sub">${x.cuotas ? `${u.de} cuotas` : 'cada mes'} · ${fmtCLP(u.m.amount)}</div></div>
+        ${u.m.comment ? `<p class="cg-p">${escapeHtml(u.m.comment)}</p>` : ''}
+        <div class="rp-l">${tramos(L)}</div>
+        <div class="rp-q">¿Cómo va en ${L.length === 2 ? 'los dos meses' : `los ${L.length} meses`}?</div>
+        ${F.map((f, j) => { const otros = L.filter(z => !z.m.cobro).reduce((s, z) => s + z.m.amount, 0) * f.split('|').map(q => q.split(':')).filter(q => q[0] !== (state.persons || [])[0]).reduce((s, q) => s + +q[1], 0) / 100;
+          return `<button class="rp-b" data-f="${escapeHtml(f)}" onclick="resolverReparto(${i},this.dataset.f)"><b>${deOtros(f) ? escapeHtml(textoReparto(f)) : 'No se divide'}</b><small>${otros ? `Te deben ${fmtCLP(otros)} por ${L.length === 1 ? 'este mes' : 'estos meses'}` : 'Lo pagas todo tú'}</small></button>`; }).join('')}
+        <button class="rp-b rp-x" onclick="resolverReparto(${i},null)"><b>Está bien así</b><small>Cada mes queda como está${x.cuotas && u.n >= u.de ? '' : '. Los que vengan siguen como el último'}</small></button></div>`;
+    }).join('') + decididas;
+}
+function resolverReparto(i, f) {
+  const x = _repLista[i]; if (!x) return;
+  const antes = [], ok = (state.repartoOk || {})[x.k];
+  if (f) porDecidir(x).forEach(z => {
+    if (z.m.cobro || firmaReparto(z.m) === f) return;
+    antes.push({ mes: z.mes.id, id: z.m.id, f: firmaReparto(z.m) }); ponerReparto(z.m, f);
+  });
+  recordar(x, f);
+  const n = nombreCompra(x);
+  _repUlt = { k: x.k, ok, antes, t: f ? `${n}: ${deOtros(f) ? textoReparto(f) : 'no se divide'}, ${antes.length} ${antes.length === 1 ? 'mes cambiado' : 'meses cambiados'}` : `${n} queda como está` };
+  saveState(); renderAll(); window.scrollTo(0, 0);
+}
+function deshacerReparto() {
+  const u = _repUlt; if (!u) return;
+  u.antes.forEach(z => { const m = state.months[z.mes] && state.months[z.mes].movements.find(q => q.id === z.id); if (m) ponerReparto(m, z.f); });
+  if (u.ok === undefined) delete state.repartoOk[u.k]; else state.repartoOk[u.k] = u.ok;
+  _repUlt = null; saveState(); renderAll();
+}
+
+/* ── Pregunta al momento: recién cambiaste quién paga una cuota ── */
+let _repPreg = null;
+function preguntarReparto(movId) {
+  const x = comprasSeguidas().find(q => q.L.some(z => z.m.id === movId)); if (!x) return;
+  const yo = x.L.find(z => z.m.id === movId), f = firmaReparto(yo.m), L = x.L.filter(z => z !== yo && firmaReparto(z.m) !== f);
+  if (!L.length || decision(x)) return;   // ya respondiste por esta compra
+  _repPreg = { x, f, L };
+  document.getElementById('repTit').textContent = x.cuotas ? `Es una compra en ${yo.de} cuotas` : 'Este cobro se repite cada mes';
+  document.getElementById('repBody').innerHTML = `<p class="cg-p">${escapeHtml(nombreDe(yo))} quedó en <b>${escapeHtml(textoReparto(f))}</b>. ¿Los otros meses también?</p><div class="cob-list">` +
+    L.map((z, i) => `<label class="cob-it"><input type="checkbox" data-i="${i}" ${z.m.cobro ? 'disabled' : x.cuotas ? 'checked' : ''}><span>${escapeHtml(nombreDe(z))}</span><small>${z.m.cobro ? 'ya pagado' : 'ahora: ' + escapeHtml(textoReparto(firmaReparto(z.m)))}</small></label>`).join('') + '</div>';
+  document.getElementById('repModal').classList.add('visible');
+}
+function responderReparto(si) {
+  const p = _repPreg; _repPreg = null; closeModal('repModal'); if (!p) return;
+  let n = 0;
+  if (si) document.querySelectorAll('#repBody input:checked').forEach(c => { ponerReparto(p.L[+c.dataset.i].m, p.f); n++; });
+  recordar(p.x, si && n === p.L.length ? p.f : null);
+  saveState(); renderAll();
+  toast(n ? `✓ ${n} ${n === 1 ? 'mes más queda' : 'meses más quedan'} en ${textoReparto(p.f)}` : 'Solo cambió ese mes');
+}
+
+// Al cargar una cartola, la compra que ya venía dividida sigue igual que su último mes
+function heredarReparto(nuevo) {
+  const prev = comprasSeguidas(), hechos = [], mesN = nMes(nuevo);
+  (nuevo.movements || []).forEach(m => {
+    if (m.excluded || isAdjustment(m.category)) return;
+    const c = esCuotas(m), k = c ? kCuota(m, c) : kFijo(m);
+    const x = prev.find(q => (q.k === k || q.k.startsWith(k + '#')) && (!c || Math.abs(q.L[0].m.amount - m.amount) <= c.de)); if (!x) return;
+    const dec = decision(x);
+    if (dec && dec.d === 'todos') { if (firmaReparto(m) !== dec.f) { ponerReparto(m, dec.f); if (deOtros(dec.f)) hechos.push(cleanMerchant(m.description)); } return; }
+    const L = porDecidir(x).filter(z => z.n < (c ? c.n : mesN)), f = L.length ? firmaReparto(L[L.length - 1].m) : '';
+    if (!f || (!deOtros(f) && !dec) || new Set(L.map(z => firmaReparto(z.m))).size > 1 || firmaReparto(m) === f) return;
+    ponerReparto(m, f); if (deOtros(f)) hechos.push(cleanMerchant(m.description));
+  });
+  return hechos;
 }
 
 /* ============================================================
