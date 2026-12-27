@@ -1095,9 +1095,17 @@ function renderPeriodBar() {
     `<button class="period-year${sel.size === all.length ? ' active' : ''}" onclick="selectAllMonths()">Todo</button>` +
     `<button class="period-year${sel.size === 1 && sel.has(all[all.length-1].id) ? ' active' : ''}" onclick="selectLastMonth()">Último</button>`;
 
-  document.getElementById('periodMonths').innerHTML = all.map(m =>
+  const pmEl = document.getElementById('periodMonths'), pmX = pmEl.scrollLeft;
+  pmEl.innerHTML = all.map(m =>
     `<button class="period-month${sel.has(m.id) ? ' active' : ''}" onclick="toggleMonthChip('${m.id}')" title="${escapeHtml(m.label)}">${escapeHtml(shortMonthLabel(m))}</button>`
   ).join('');
+
+  // Al redibujar, Safari vuelve la fila al inicio: se repone, y si ningún mes
+  // elegido queda a la vista, se corre hasta el último elegido.
+  pmEl.scrollLeft = pmX;
+  const act = [...pmEl.querySelectorAll('.period-month.active')], caja = pmEl.getBoundingClientRect();
+  const seVe = b => { const r = b.getBoundingClientRect(); return r.left >= caja.left - 1 && r.right <= caja.right + 1; };
+  if (act.length && caja.width && !act.some(seVe)) pmEl.scrollLeft += act[act.length - 1].getBoundingClientRect().right - caja.right;
 
   const period = buildPeriod(selectedMonths());
   const gasto = period.movements.filter(mv => !isAdjustment(mv.category) && !mv.excluded)
@@ -1171,11 +1179,8 @@ function tipoInfo(k) {
   return { nombre: p.sub, grupo: g ? g.label : p.group, color: g ? g.color : 'var(--text-3)', eje: axisOf(k) };
 }
 
-let _r2Scroll = false;
 function renderResumen() {
   renderPeriodBar();
-  // La fila de meses parte mostrando los más recientes, que son los elegidos
-  if (!_r2Scroll) { const pm = document.getElementById('periodMonths'); if (pm && pm.scrollWidth > pm.clientWidth) { pm.scrollLeft = pm.scrollWidth; _r2Scroll = true; } }
   const months = selectedMonths();
   if (!months.length) return;
   const movs = buildPeriod(months).movements;
@@ -1267,30 +1272,128 @@ function pickCobrar(b) {
   renderCobrar(buildPeriod(selectedMonths()).movements);
 }
 
-function renderCobrar(movs) {
-  const yo = (state.persons || [])[0], o = {};
-  const add = (p, m, v) => { (o[p] = o[p] || { v: 0, L: [] }).v += v; o[p].L.push({ m, v }); };
-  movs.forEach(m => {
-    if (m.excluded || isAdjustment(m.category)) return;
-    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
-    if (m.personSplit) Object.entries(m.personSplit).forEach(([p, pct]) => { if (p !== yo && pct) add(p, m, amt * pct / 100); });
-    else if (m.person && m.person !== yo) add(m.person, m, amt);
+/* Pagos de Por cobrar. Se guardan en cada movimiento, por persona:
+     mov.cobro = { MAMA: { pago, cond, fecha, lote } }
+   pago = lo que te devolvió · cond = lo que le perdonaste, que pasa a ser gasto
+   tuyo (ver repartoDe) · lote = agrupa los cargos marcados juntos, para deshacer. */
+function parteDe(m) {   // { persona: monto } según asignación o split, sin mirar pagos
+  const amt = isReversa(m) ? reversaAmount(m) : m.amount;
+  if (!m.personSplit) return m.person ? { [m.person]: amt } : {};
+  return Object.fromEntries(Object.entries(m.personSplit).map(([p, pct]) => [p, amt * pct / 100]));
+}
+function repartoDe(m) {   // igual, pero lo perdonado se le suma a la primera persona (tú)
+  const r = parteDe(m), yo = (state.persons || [])[0];
+  Object.entries(m.cobro || {}).forEach(([p, c]) => {
+    if (p === yo || r[p] === undefined || !c.cond) return;
+    r[p] -= c.cond; r[yo] = (r[yo] || 0) + c.cond;
   });
-  const L = Object.entries(o).filter(x => Math.round(x[1].v) > 0).sort((a, b) => b[1].v - a[1].v);
-  const card = document.getElementById('r2CobrarCard');
-  card.style.display = L.length ? '' : 'none';
-  if (card.parentElement) card.parentElement.classList.toggle('solo', !L.length);
-  const pocos = L.reduce((s, x) => s + x[1].L.length, 0) <= 5;
-  const mesDe = {}; selectedMonths().forEach(x => (x.movements || []).forEach(v => { mesDe[v.id] = x.id; }));
-  document.getElementById('r2Cobrar').innerHTML = L.map(([p, d]) => {
-    const on = _cobOpen ? _cobOpen.has(p) : pocos, n = d.L.length;
-    const det = d.L.slice().sort((a, b) => (b.m.date || '').localeCompare(a.m.date || ''));
-    return `<button class="r2-hl${on ? ' on' : ''}" aria-expanded="${on}" data-p="${escapeHtml(p)}" onclick="pickCobrar(this)">
-      <b>${escapeHtml(p)}</b><span>${n} ${n === 1 ? 'cargo' : 'cargos'}</span><i>${fmtCLP(d.v)}</i></button>` +
-      (on ? `<div class="r2-in">${det.slice(0, 12).map(({ m, v }) => `<button class="r2-row" onclick="openMovDetail('${mesDe[m.id]}','${m.id}')">
-        <span><em>${fmtDate(m.date)}${m.date && +m.date.slice(0, 4) !== new Date().getFullYear() ? '/' + m.date.slice(2, 4) : ''}</em>${escapeHtml(cleanMerchant(m.description))}</span><span class="r2-axa">${fmtCLP(v)}</span></button>`).join('')}
-        ${n > 12 ? `<div class="r2-axd">y ${n - 12} más</div>` : ''}</div>` : '');
-  }).join('') + (L.length > 1 ? `<div class="r2-tot"><span>Total</span><i>${fmtCLP(L.reduce((s, x) => s + x[1].v, 0))}</i></div>` : '');
+  return r;
+}
+function deudasDe(months) {   // { persona: [{ mes, m, debe, pago, cond, pend, c }] }
+  const yo = (state.persons || [])[0], o = {};
+  months.forEach(mes => (mes.movements || []).forEach(m => {
+    if (m.excluded || isAdjustment(m.category)) return;
+    Object.entries(parteDe(m)).forEach(([p, v]) => {
+      const debe = Math.round(v); if (p === yo || !debe) return;
+      const c = (m.cobro || {})[p], pago = c ? c.pago : 0, cond = c ? c.cond : 0;
+      (o[p] = o[p] || []).push({ mes, m, debe, pago, cond, pend: debe - pago - cond, c });
+    });
+  }));
+  return o;
+}
+const ordenCargos = (x, y) => (y.mes.year - x.mes.year) || (y.mes.monthNum - x.mes.monthNum) || (y.m.date || '').localeCompare(x.m.date || '');
+const sumar = (L, k) => L.reduce((s, x) => s + x[k], 0);
+// Con varios meses a la vista se muestra el mes de la cartola: las cuotas de una
+// misma compra comparten fecha y no se distinguirían
+const fechaCargo = (m, mes) => selectedMonths().length > 1 ? shortMonthLabel(mes) : fmtDate(m.date) + (m.date && +m.date.slice(0, 4) !== new Date().getFullYear() ? '/' + m.date.slice(2, 4) : '');
+
+function renderCobrar() {
+  const sel = selectedMonths(), o = deudasDe(sel);
+  const L = Object.entries(o).map(([p, D]) => ({ p, D, pend: sumar(D, 'pend'), pago: sumar(D, 'pago'), cond: sumar(D, 'cond') }))
+    .filter(x => x.pend || x.pago || x.cond).sort((x, y) => y.pend - x.pend);
+  // Lo que quedó pendiente en meses que no estás mirando
+  const ids = new Set(sel.map(m => m.id));
+  const fuera = Object.values(deudasDe(sortedMonths().filter(m => !ids.has(m.id)))).reduce((s, D) => s + Math.max(0, sumar(D, 'pend')), 0);
+  const card = document.getElementById('r2CobrarCard'), hay = L.length || fuera;
+  card.style.display = hay ? '' : 'none';
+  if (card.parentElement) card.parentElement.classList.toggle('solo', !hay);
+  const pocos = L.reduce((s, x) => s + x.D.length, 0) <= 5;
+  document.getElementById('r2Cobrar').innerHTML = L.map(({ p, D, pend }) => {
+    const debe = D.filter(d => d.pend).sort(ordenCargos), n = debe.length;
+    const on = _cobOpen ? _cobOpen.has(p) : (pocos && n > 0), P = escapeHtml(p);
+    const lotes = {}; D.filter(d => d.c).forEach(d => (lotes[d.c.lote] = lotes[d.c.lote] || []).push(d));
+    return `<button class="r2-hl${on ? ' on' : ''}" aria-expanded="${on}" data-p="${P}" onclick="pickCobrar(this)">
+      <b>${P}</b><span>${n ? n + (n === 1 ? ' cargo' : ' cargos') : ''}</span>${n ? `<i>${fmtCLP(pend)}</i>` : '<i class="cob-ok">✓ Pagado</i>'}</button>` +
+      (on ? `<div class="r2-in">${debe.slice(0, 12).map(({ m, mes, pend }) => `<button class="r2-row" onclick="openMovDetail('${mes.id}','${m.id}')">
+        <span><em>${fechaCargo(m, mes)}</em>${escapeHtml(cleanMerchant(m.description))}</span><span class="r2-axa">${fmtCLP(pend)}</span></button>`).join('')}
+        ${n > 12 ? `<div class="r2-axd">y ${n - 12} más</div>` : ''}
+        ${n ? `<button class="primary cob-btn" data-p="${P}" onclick="abrirCobro(this.dataset.p)">Marcar pagado</button>` : ''}
+        ${Object.entries(lotes).map(([k, ds]) => { const cond = sumar(ds, 'cond');
+          return `<div class="cob-lote"><span><b>✓ Te pagó ${fmtCLP(sumar(ds, 'pago'))}</b>${cond ? `<b class="cob-cond">Perdonaste ${fmtCLP(cond)}</b>` : ''}
+            <small>${fmtDia(ds[0].c.fecha)} · ${ds.length === 1 ? escapeHtml(cleanMerchant(ds[0].m.description)) : ds.length + ' cargos'}</small></span>
+            <button class="r2-link" onclick="deshacerCobro('${k}')">Deshacer</button></div>`; }).join('')}</div>` : '');
+  }).join('') +
+    (L.length ? `<div class="r2-tot"><span>${sumar(L, 'pend') ? 'Te deben' : 'Nada pendiente'}</span><i>${fmtCLP(sumar(L, 'pend'))}</i></div>` : '') +
+    (sumar(L, 'pago') || sumar(L, 'cond') ? `<div class="r2-axd">Ya te pagaron ${fmtCLP(sumar(L, 'pago'))}${sumar(L, 'cond') ? ` y perdonaste ${fmtCLP(sumar(L, 'cond'))}` : ''}.</div>` : '') +
+    (fuera ? `<div class="r2-axd">Hay ${fmtCLP(fuera)} sin marcar en otros meses. <button class="r2-link" onclick="selectAllMonths()">Ver todo</button></div>` : '');
+}
+
+/* ── Ventana "Marcar pagado" ── */
+let _cob = null;   // { p, D: cargos pendientes, on: Set de índices marcados }
+function abrirCobro(p) {
+  const D = (deudasDe(selectedMonths())[p] || []).filter(d => d.pend).sort(ordenCargos);
+  if (!D.length) return;
+  _cob = { p, D, on: new Set(D.map((_, i) => i)) };
+  document.getElementById('cobTit').textContent = 'Pago de ' + p;
+  document.getElementById('cobLista').innerHTML = D.length < 2 ? '' :
+    `<div class="rg-lbl">Qué te pagó</div><div class="cob-list">` + D.map(({ m, mes, pend }, i) => `<label class="cob-it"><input type="checkbox" checked onchange="cobMarcar(${i},this.checked)">
+      <span><em>${fechaCargo(m, mes)}</em>${escapeHtml(cleanMerchant(m.description))}</span><i>${fmtCLP(pend)}</i></label>`).join('') + '</div>';
+  cobPonerTotal();
+  document.getElementById('cobModal').classList.add('visible');
+}
+const cerrarCobro = () => { document.getElementById('cobModal').classList.remove('visible'); _cob = null; };
+const cobDebe = () => _cob.D.reduce((s, d, i) => s + (_cob.on.has(i) ? d.pend : 0), 0);
+function cobMarcar(i, si) { si ? _cob.on.add(i) : _cob.on.delete(i); cobPonerTotal(); }
+function cobPonerTotal() { document.getElementById('cobMonto').value = Math.max(0, cobDebe()).toLocaleString('es-CL'); cobPintar(); }
+function cobEscribe(el) { const n = el.value.replace(/\D/g, ''); el.value = n ? Number(n).toLocaleString('es-CL') : ''; cobPintar(); }
+const cobMonto = () => { const t = document.getElementById('cobMonto').value.replace(/\D/g, ''); return t === '' ? null : Number(t); };
+function cobPintar() {
+  const S = cobDebe(), A = cobMonto(), nota = document.getElementById('cobNota'), yo = (state.persons || [])[0];
+  let cls = '', txt, ok = true;
+  if (!_cob.on.size || S <= 0) { txt = 'Marca al menos un cargo.'; ok = false; }
+  else if (A === null) { txt = `Te debe ${fmtCLP(S)}. Escribe cuánto te pagó.`; ok = false; }
+  else if (A > S) { cls = 'mal'; txt = `Es más de lo que debe (${fmtCLP(S)}).`; ok = false; }
+  else if (A === S) { cls = 'ok'; txt = 'Paga todo lo marcado.'; }
+  else { cls = 'cond'; txt = `Le perdonas <b>${fmtCLP(S - A)}</b>. Ese monto pasa a ser gasto de ${escapeHtml(yo)}.`; }
+  nota.className = 'cob-nota ' + cls; nota.innerHTML = txt;
+  document.getElementById('cobGuardar').disabled = !ok;
+}
+// Reparte el pago entre los cargos marcados. Lo perdonado sale de los más grandes.
+function repartirCobro(pends, pagado) {
+  let falta = pends.reduce((s, v) => s + v, 0) - pagado;
+  const cond = pends.map(() => 0);
+  pends.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]).forEach(([v, i]) => { const c = Math.min(Math.max(v, 0), falta); cond[i] = c; falta -= c; });
+  return pends.map((v, i) => ({ pago: v - cond[i], cond: cond[i] }));
+}
+function guardarCobro() {
+  const A = cobMonto(), S = cobDebe();
+  if (A === null || A > S || !_cob.on.size) return;
+  const { p } = _cob, D = _cob.D.filter((_, i) => _cob.on.has(i)), lote = 'c' + Date.now().toString(36), fecha = hoyISO();
+  repartirCobro(D.map(d => d.pend), A).forEach((r, i) => {
+    const m = D[i].m, antes = (m.cobro || {})[p];   // si el cargo ya tenía un pago, se suma
+    m.cobro = { ...(m.cobro || {}), [p]: { pago: r.pago + (antes ? antes.pago : 0), cond: r.cond + (antes ? antes.cond : 0), fecha, lote } };
+  });
+  cerrarCobro(); saveState(); renderAll();
+  toast(A === S ? `✓ ${p} pagó ${fmtCLP(A)}` : `✓ ${p} pagó ${fmtCLP(A)} · perdonaste ${fmtCLP(S - A)}`);
+}
+function deshacerCobro(lote) {
+  if (!confirm('¿Deshacer este pago? Los cargos vuelven a quedar pendientes.')) return;
+  Object.values(state.months).forEach(mes => (mes.movements || []).forEach(m => {
+    if (!m.cobro) return;
+    Object.keys(m.cobro).forEach(p => { if (m.cobro[p].lote === lote) delete m.cobro[p]; });
+    if (!Object.keys(m.cobro).length) delete m.cobro;
+  }));
+  saveState(); renderAll();
 }
 
 function renderMesAMes(sel) {
@@ -1831,22 +1934,85 @@ function applyAutoCategorize(movs) {
 /* ============================================================
    CARGA DE ARCHIVOS
    ============================================================ */
+/* Volver a cargar un mes que ya existe NO lo reemplaza: se cruza cargo a cargo.
+   Los que calzan se quedan tal como los tienes (categoría, persona, comentario,
+   fecha corregida, pagos, boleta, registro, id). Los nuevos se agregan. Los que
+   ya no vienen en el archivo se conservan, salvo que el usuario pida quitarlos. */
+function fusionarMes(viejos, nuevos) {
+  const txt = x => String(x.descriptionRaw || x.description || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const fecha = x => x.dateOrig || x.date || '';
+  const cuo = x => { const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/); return c && +c[2] > 1 ? +c[1] + '/' + +c[2] : ''; };
+  const par = new Map(), libres = new Set(viejos);
+  const pasada = (clave, soloUnicos) => {
+    const V = {}, N = {};
+    libres.forEach(v => { (V[clave(v)] = V[clave(v)] || []).push(v); });
+    nuevos.forEach(n => { if (!par.has(n)) (N[clave(n)] = N[clave(n)] || []).push(n); });
+    Object.keys(N).forEach(k => {
+      if (!V[k] || (soloUnicos && (V[k].length > 1 || N[k].length > 1))) return;
+      N[k].forEach((n, i) => { const v = V[k][i]; if (v) { par.set(n, v); libres.delete(v); } });
+    });
+  };
+  pasada(x => [fecha(x), txt(x), x.amount, cuo(x)].join('|'));          // idéntico
+  pasada(x => [txt(x), x.amount, cuo(x)].join('|'));                    // el banco movió la fecha
+  pasada(x => [fecha(x), x.amount, cuo(x)].join('|'), true);            // el banco cambió el nombre
+  const agregados = [];
+  const movements = nuevos.map(n => {
+    const v = par.get(n);
+    if (!v) { agregados.push(n); return n; }
+    if (!v.category && n.category) { v.category = n.category; if (n.autoUncertain) v.autoUncertain = true; }
+    return v;
+  });
+  return { movements, iguales: par.size, agregados, faltan: [...libres] };
+}
+
+let _cargaOk = null;
+function preguntarCarga(mes, r) {
+  const lista = L => `<div class="cg-list">${L.map(x => `<div><em>${x.date ? fmtDate(x.date) : '—'}</em><span>${escapeHtml(x.description)}</span><i>${fmtCLP(x.amount)}</i></div>`).join('')}</div>`;
+  const pl = (n, uno, varios) => n === 1 ? uno : varios;
+  document.getElementById('cargaTit').textContent = 'Actualizar ' + mes.label;
+  document.getElementById('cargaBody').innerHTML =
+    `<p class="cg-p">Ya tenías este mes. Se queda todo lo que hiciste: categorías, personas, comentarios, fechas, pagos y boletas.</p>
+     ${r.iguales ? '' : '<p class="cg-p cg-mal">Ningún cargo de este archivo coincide con lo que tienes. Revisa que sea el archivo correcto.</p>'}
+     <div class="cg-n"><b>${r.iguales}</b> ${pl(r.iguales, 'cargo sigue igual', 'cargos siguen igual')}</div>
+     <div class="cg-n"><b>${r.agregados.length}</b> ${pl(r.agregados.length, 'cargo nuevo', 'cargos nuevos')}</div>${r.agregados.length ? lista(r.agregados) : ''}
+     ${r.faltan.length ? `<div class="cg-n"><b>${r.faltan.length}</b> ${pl(r.faltan.length, 'que tienes no viene en este archivo', 'que tienes no vienen en este archivo')}</div>${lista(r.faltan)}
+       <label class="cg-chk"><input type="checkbox" id="cargaQuitar"> ${pl(r.faltan.length, 'Quitarlo', 'Quitarlos')} del mes</label>` : ''}`;
+  document.getElementById('cargaModal').classList.add('visible');
+  return new Promise(ok => { _cargaOk = ok; });
+}
+function responderCarga(si) {
+  const q = document.getElementById('cargaQuitar'), ok = _cargaOk; _cargaOk = null;
+  document.getElementById('cargaModal').classList.remove('visible');
+  if (ok) ok(si ? { quitar: !!(q && q.checked) } : null);
+}
+
 async function handleFileLoad(event) {
   const files = Array.from(event.target.files);
   if (!files.length) return;
-  let totalAuto = 0, totalManual = 0, totalUncertain = 0, monthsLoaded = [];
+  let totalAuto = 0, totalManual = 0, totalUncertain = 0, monthsLoaded = [], actualizados = [], cancelados = 0;
 
   for (const file of files) {
     try {
       const monthData = await parseExcelFile(file);
       const stats = applyAutoCategorize(monthData.movements);
-      totalAuto += stats.auto;
-      totalManual += stats.manual;
-      totalUncertain += stats.uncertain || 0;
-      if (state.months[monthData.id]) {
-        if (!confirm(`Ya tienes datos de ${monthData.label}. ¿Reemplazar?`)) continue;
+      // Dos bancos pueden tener el mismo mes: cada uno va en su propio documento
+      const otro = state.months[monthData.id];
+      if (otro && (otro.bank || '') !== (monthData.bank || '')) monthData.id += monthData.bank === 'falabella' ? 'F' : 'B';
+      const viejo = state.months[monthData.id];
+      if (viejo) {
+        // Se previsualiza sobre una copia: si cancelas, no cambia nada
+        const resp = await preguntarCarga(monthData, fusionarMes(JSON.parse(JSON.stringify(viejo.movements || [])), monthData.movements));
+        if (!resp) { cancelados++; continue; }
+        const mes = state.months[monthData.id] || viejo;   // pudo llegar un cambio del otro aparato
+        const r = fusionarMes(mes.movements || [], monthData.movements);
+        const datos = Object.fromEntries(Object.entries(monthData).filter(([, v]) => v !== null && v !== undefined && v !== ''));
+        state.months[monthData.id] = { ...mes, ...datos, movements: r.movements.concat(resp.quitar ? [] : r.faltan) };
+        if (resp.quitar) await deleteReceiptsOfMonth({ movements: r.faltan });
+        actualizados.push(`${monthData.label}: ${r.agregados.length} ${r.agregados.length === 1 ? 'nuevo' : 'nuevos'}, ${r.iguales} conservados${resp.quitar && r.faltan.length ? `, ${r.faltan.length} fuera` : ''}`);
+        continue;
       }
       state.months[monthData.id] = monthData;
+      totalAuto += stats.auto; totalManual += stats.manual; totalUncertain += stats.uncertain || 0;
       monthsLoaded.push(monthData.label);
     } catch (err) {
       toast(`Error en ${file.name}: ${err.message}`);
@@ -1854,8 +2020,10 @@ async function handleFileLoad(event) {
     }
   }
 
-  saveState();
   event.target.value = '';
+  if (monthsLoaded.length || actualizados.length) { saveState(); await revisarRegistro(); }
+  else if (cancelados) toast('No se cambió nada');
+  if (actualizados.length && !monthsLoaded.length) toast('✓ ' + actualizados.join(' · '));
   if (monthsLoaded.length) {
     let msg = `✓ ${monthsLoaded.length} mes(es) · ${totalAuto} auto-categorizado(s) · ${totalManual} pendientes`;
     if (totalUncertain > 0) msg += ` · ${totalUncertain} marcados con * para revisar`;
@@ -2160,14 +2328,7 @@ function renderKPIs(month, movs) {
   state.persons.forEach(p => byPerson[p] = 0);
   movs.forEach(m => {
     if (m.excluded || isAdjustment(m.category)) return;
-    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
-    if (m.personSplit) {
-      Object.entries(m.personSplit).forEach(([p, pct]) => {
-        if (byPerson[p] !== undefined) byPerson[p] += amt * (pct/100);
-      });
-    } else if (byPerson[m.person] !== undefined) {
-      byPerson[m.person] += amt;
-    }
+    Object.entries(repartoDe(m)).forEach(([p, v]) => { if (byPerson[p] !== undefined) byPerson[p] += v; });
   });
 
   const kpis = [
@@ -2584,14 +2745,7 @@ function renderPersonChart(movs) {
   state.persons.forEach(p => byPerson[p] = 0);
   movs.forEach(m => {
     if (isAdjustment(m.category)) return;
-    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
-    if (m.personSplit) {
-      Object.entries(m.personSplit).forEach(([p, pct]) => {
-        if (byPerson[p] !== undefined) byPerson[p] += amt * (pct/100);
-      });
-    } else if (byPerson[m.person] !== undefined) {
-      byPerson[m.person] += amt;
-    }
+    Object.entries(repartoDe(m)).forEach(([p, v]) => { if (byPerson[p] !== undefined) byPerson[p] += v; });
   });
   const ctx = document.getElementById('personChart');
   if (personChartInst) personChartInst.destroy();
@@ -2655,14 +2809,7 @@ function renderMovsTotalsBar(month) {
   // Para análisis: necesitamos TODOS los movimientos del mes (sin filtro de persona/búsqueda)
   month.movements.forEach(m => {
     if (m.excluded || isAdjustment(m.category)) return;
-    const amt = isReversa(m) ? reversaAmount(m) : m.amount;
-    if (m.personSplit) {
-      Object.entries(m.personSplit).forEach(([p, pct]) => {
-        if (byPerson[p] !== undefined) byPerson[p] += amt * (pct / 100);
-      });
-    } else if (byPerson[m.person] !== undefined) {
-      byPerson[m.person] += amt;
-    }
+    Object.entries(repartoDe(m)).forEach(([p, v]) => { if (byPerson[p] !== undefined) byPerson[p] += v; });
   });
 
   const billAmount = month.billAmount || 0;
@@ -3674,8 +3821,7 @@ function renderTrends(monthsArg) {
       let s = 0;
       m.movements.forEach(mv => {
         if (isAdjustment(mv.category)) return;
-        if (mv.personSplit && mv.personSplit[p]) s += mv.amount * (mv.personSplit[p]/100);
-        else if (!mv.personSplit && mv.person === p) s += mv.amount;
+        s += repartoDe(mv)[p] || 0;
       });
       return s;
     }),
@@ -4288,6 +4434,7 @@ function renamePerson(idx, newName) {
       mv.personSplit[newName] = mv.personSplit[old];
       delete mv.personSplit[old];
     }
+    if (mv.cobro && mv.cobro[old]) { mv.cobro[newName] = mv.cobro[old]; delete mv.cobro[old]; }
   }));
   saveState();
   renderPersonsEditor();
@@ -4299,6 +4446,7 @@ function removePerson(idx) {
   const fallback = state.persons[0];
   Object.values(state.months).forEach(m => m.movements.forEach(mv => {
     if (mv.person === removed) mv.person = fallback;
+    if (mv.cobro) delete mv.cobro[removed];
     if (mv.personSplit && mv.personSplit[removed]) {
       delete mv.personSplit[removed];
       if (!Object.keys(mv.personSplit).length) mv.personSplit = null;
@@ -4428,35 +4576,77 @@ function exportData() {
   openSyncModal();
 }
 
-function openSyncModal() {
-  // Calcular tamaño aproximado
-  const json = JSON.stringify(state, null, 2);
-  const sizeKb = (new Blob([json]).size / 1024).toFixed(1);
-  const months = Object.keys(state.months || {}).length;
-  const movs = Object.values(state.months || {}).reduce((s, m) => s + (m.movements || []).length, 0);
-
-  const modal = document.getElementById('syncModal');
-  document.getElementById('syncDataSummary').textContent =
-    `${months} mes${months !== 1 ? 'es' : ''} · ${movs} movimientos · ${sizeKb} KB`;
-  modal.classList.add('visible');
+/* El archivo es el estado de siempre más una clave "respaldo" con lo que vive
+   fuera de él: las compras del Registro y las fotos de boletas. Al importar, esa
+   clave se separa: si quedara en el estado, engordaría el documento principal. */
+let _fotosCache = {}, _respTurno = 0, _respListo = null;
+function idsDeFotos() {
+  const ids = todosLosMovs().filter(({ x }) => x.hasReceipt).map(({ x }) => x.receiptRef || x.id);
+  REG.forEach(e => { if (e.foto) ids.push('reg_' + e.id); });
+  return [...new Set(ids)];
 }
+function armarRespaldo(fotos) {
+  const r = { version: 1, fecha: new Date().toISOString() };
+  if (_regListo) r.registro = REG;
+  if (fotos) r.fotos = fotos;
+  return JSON.stringify({ ...state, respaldo: r });
+}
+// El archivo se prepara al abrir la ventana: en iPhone, "Compartir" solo funciona
+// si parte apenas tocas el botón, no después de esperar las fotos.
+async function prepararRespaldo() {
+  const turno = ++_respTurno, ids = idsDeFotos(), box = document.getElementById('syncDataSummary');
+  const chk = document.getElementById('syncFotos'), quiere = chk.checked && ids.length > 0;
+  document.getElementById('syncFotosFila').style.display = ids.length ? '' : 'none';
+  document.getElementById('syncFotosN').textContent = ids.length;
+  const btns = [...document.querySelectorAll('#syncModal .sync-go')], listo = si => btns.forEach(b => { b.disabled = !si; });
+  _respListo = null; listo(false);
+  const fotos = {}; let fallas = 0;
+  if (quiere) {
+    const { getDoc } = window._fb, cola = ids.slice(); let hechas = 0;
+    const obrero = async () => {
+      while (cola.length && turno === _respTurno) {
+        const id = cola.shift();
+        try {
+          if (!_fotosCache[id]) { const s = await getDoc(receiptDocRef(_currentUser.uid, id)); if (s.exists()) _fotosCache[id] = s.data(); }
+          if (_fotosCache[id]) fotos[id] = _fotosCache[id]; else fallas++;
+        } catch (err) { console.error(err); fallas++; }
+        if (turno === _respTurno) box.textContent = `Preparando fotos: ${++hechas} de ${ids.length}…`;
+      }
+    };
+    await Promise.all([obrero(), obrero(), obrero(), obrero()]);
+    if (turno !== _respTurno) return;
+  }
+  _respListo = armarRespaldo(quiere ? fotos : null);
+  const nm = Object.keys(state.months || {}).length, kb = new Blob([_respListo]).size / 1024, nf = Object.keys(fotos).length;
+  const movs = Object.values(state.months || {}).reduce((s, m) => s + (m.movements || []).length, 0);
+  box.innerHTML = `${nm} ${nm === 1 ? 'mes' : 'meses'} · ${movs.toLocaleString('es-CL')} movimientos · ${
+    _regListo ? `${REG.length} ${REG.length === 1 ? 'compra' : 'compras'} del Registro` : '<b class="cg-mal">sin el Registro, no se pudo leer</b>'}${
+    nf ? ` · ${nf} ${nf === 1 ? 'foto' : 'fotos'}` : ''} · ${kb > 1024 ? (kb / 1024).toFixed(1).replace('.', ',') + ' MB' : Math.round(kb) + ' KB'}${
+    fallas ? `<br><b class="cg-mal">${fallas} ${fallas === 1 ? 'foto no se pudo leer' : 'fotos no se pudieron leer'}</b>` : ''}`;
+  listo(true);
+}
+function openSyncModal() {
+  document.getElementById('syncModal').classList.add('visible');
+  _fotosCache = {};
+  prepararRespaldo();
+}
+const nombreRespaldo = () => `gastos_${hoyISO()}.json`;
 
 function doExportJSON() {
-  const json = JSON.stringify(state, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+  if (!_respListo) return;
+  const url = URL.createObjectURL(new Blob([_respListo], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `gastos_${new Date().toISOString().slice(0,10)}.json`;
+  a.download = nombreRespaldo();
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
   toast('✓ Archivo descargado');
 }
 
 function doShareWhatsApp() {
-  const json = JSON.stringify(state, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
-  const fileName = `gastos_${new Date().toISOString().slice(0,10)}.json`;
+  if (!_respListo) return;
+  const blob = new Blob([_respListo], { type: 'application/json' });
+  const fileName = nombreRespaldo();
 
   // Web Share API — funciona en mobile Chrome/Safari
   if (navigator.share && navigator.canShare) {
@@ -4492,23 +4682,48 @@ function importData(event) {
   const file = event.target.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     try {
       const imported = JSON.parse(e.target.result);
       if (!imported.months) throw new Error('Formato inválido');
-      if (!confirm('¿Reemplazar todos tus datos actuales con este respaldo?')) return;
+      const extra = imported.respaldo || {};
+      delete imported.respaldo;
+      const reg = Array.isArray(extra.registro) ? extra.registro.filter(r => r && r.id) : null, fotos = Object.entries(extra.fotos || {});
+      const nm = Object.keys(imported.months).length;
+      if (reg && !_regListo) throw new Error('no puedo leer tu Registro ahora, intenta de nuevo con conexión');
+      if (!confirm(`Este respaldo${extra.fecha ? ' del ' + new Date(extra.fecha).toLocaleDateString('es-CL') : ''} trae ${nm} ${nm === 1 ? 'mes' : 'meses'}${
+        reg ? `, ${reg.length} ${reg.length === 1 ? 'compra' : 'compras'} del Registro y ${fotos.length} ${fotos.length === 1 ? 'foto' : 'fotos'}` : ' (es antiguo: no trae el Registro)'}.\n\n` +
+        `Reemplaza tus movimientos actuales. Las compras que tengas en el Registro y no estén en el archivo se conservan.\n\n¿Seguir?`)) return;
       state = imported;
       normalizeLoadedState();
       migrateTaxonomy(state);
-      saveState({ immediate: true });
-      toast('✓ Datos importados');
+      await saveState({ immediate: true });
+      const fallas = await restaurarRegistro(reg, fotos);
+      await revisarRegistro();
       renderAll();
+      toast(fallas ? `⚠ Datos importados, pero ${fallas} ${fallas === 1 ? 'elemento' : 'elementos'} del Registro o fotos no se guardaron. Vuelve a importar.` : '✓ Datos importados');
     } catch (err) {
+      console.error(err);
       toast('Error: ' + err.message);
     }
   };
   reader.readAsText(file);
   event.target.value = '';
+}
+
+async function restaurarRegistro(reg, fotos) {
+  const { setDoc } = window._fb, uid = _currentUser.uid;
+  let fallas = 0, hechas = 0;
+  for (const [id, data] of fotos) {
+    try { await setDoc(receiptDocRef(uid, id), data); } catch (err) { console.error(err); fallas++; }
+    if (++hechas % 5 === 0) toast(`Restaurando fotos: ${hechas} de ${fotos.length}…`);
+  }
+  for (const r of reg || []) {
+    const i = REG.findIndex(x => x.id === r.id);
+    if (i >= 0) REG[i] = r; else REG.push(r);
+    try { await guardarReg(r); } catch (err) { console.error(err); fallas++; }
+  }
+  return fallas;
 }
 
 function exportCurrentMonth() {
@@ -4546,6 +4761,7 @@ async function deleteCurrentMonth() {
   await deleteReceiptsOfMonth(month);   // si no, las fotos quedan huérfanas
   delete state.months[month.id];
   saveState();
+  await revisarRegistro();
   renderAll();
 }
 
@@ -4872,6 +5088,30 @@ function parecidoA(mov) {
 const catCorta = c => !c ? 'Sin categoría' : (parseCategory(c) ? parseCategory(c).sub : c);
 const catGrupo = c => { const p = parseCategory(c); return p && GROUPS[p.group] ? GROUPS[p.group].label : ''; };
 
+// La fecha se puede corregir. Se guarda la original del banco para poder volver.
+// Ojo: el selector del iPhone dispara "change" con cada giro de la rueda, así que
+// acá NO se vuelve a dibujar la ficha: se cerraría el selector.
+function notaFechaMov(mov, month) {
+  if (!mov.dateOrig || mov.dateOrig === mov.date) return '';
+  return `La cartola decía ${fmtDate(mov.dateOrig)}. Sigue en ${escapeHtml(month.label || month.id)}. <button class="r2-link" onclick="volverFechaMov()">Volver a esa</button>`;
+}
+function cambiarFechaMov(el) {
+  const month = state.months[_detCtx.monthId], mov = month && month.movements.find(x => x.id === _detCtx.movId);
+  if (!mov) return;
+  if (!el.value) { el.value = mov.date || ''; return; }
+  if (el.value === mov.date) return;
+  if (!mov.dateOrig && mov.date) mov.dateOrig = mov.date;
+  mov.date = el.value;
+  if (mov.dateOrig === mov.date) delete mov.dateOrig;
+  document.getElementById('movFechaTxt').textContent = fmtDate(mov.date);
+  document.getElementById('movFechaNota').innerHTML = notaFechaMov(mov, month);
+  saveState(); renderAll();
+}
+function volverFechaMov() {
+  const m = state.months[_detCtx.monthId], mov = m && m.movements.find(x => x.id === _detCtx.movId), el = document.getElementById('movFecha');
+  if (mov && mov.dateOrig) { el.value = mov.dateOrig; cambiarFechaMov(el); }
+}
+
 function openMovDetail(monthId, movId) {
   const month = state.months[monthId];
   const mov = month && month.movements.find(x => x.id === movId);
@@ -4879,7 +5119,7 @@ function openMovDetail(monthId, movId) {
   _detCtx = { monthId, movId };
   const { key, out } = movHistory(mov);
   let h = `<div class="md-h"><div><div class="md-c">${escapeHtml(mov.description || '')}</div>
-      <div class="md-m">${mov.date ? fmtDate(mov.date) : '—'} · ${escapeHtml(month.label || monthId)}${
+      <div class="md-m"><span id="movFechaTxt">${mov.date ? fmtDate(mov.date) : '—'}</span> · ${escapeHtml(month.label || monthId)}${
         mov.person && mov.person !== (state.persons || [])[0] ? ' · asignado a ' + escapeHtml(mov.person) : ''}</div></div>
       <div class="md-a">${fmtCLP(isReversa(mov) ? reversaAmount(mov) : mov.amount)}</div></div>`;
 
@@ -4938,8 +5178,14 @@ function openMovDetail(monthId, movId) {
   }
 
   h += `<div class="md-row"><span>Categoría</span><button class="ghost" onclick="closeMovDetail();openCatModal('${movId}','${monthId}')">${
-    escapeHtml(catCorta(mov.category))} ›</button></div>`;
+    escapeHtml(catCorta(mov.category))} ›</button></div>
+    <div class="md-row"><label for="movFecha">Fecha</label><input type="date" class="md-date" id="movFecha" value="${mov.date || ''}" onchange="cambiarFechaMov(this)"></div>
+    <div class="md-fnota" id="movFechaNota">${notaFechaMov(mov, month)}</div>`;
+  Object.entries(mov.cobro || {}).forEach(([p, c]) => { if (parteDe(mov)[p] !== undefined)
+    h += `<div class="md-row"><span>${escapeHtml(p)}</span><em>Te pagó ${fmtCLP(c.pago)}${c.cond ? ` · perdonaste ${fmtCLP(c.cond)}` : ''}</em></div>`; });
   if (mov.comment) h += `<div class="md-row"><span>Comentario</span><em>${escapeHtml(mov.comment)}</em></div>`;
+  if (mov.regId && REG.some(r => r.id === mov.regId)) h += `<div class="md-row"><span>Viene de tu Registro</span>
+    <button class="ghost" onclick="closeMovDetail();abrirRegDet('${mov.regId}')">Ver o deshacer ›</button></div>`;
 
   if (out.length) {
     const ult = out.slice(-6).reverse();
@@ -4985,7 +5231,7 @@ function aplicarSugerencia(cat) {
    tenía) y una referencia a la foto (receiptRef). Nada se cuadra solo: la app
    propone y tú confirmas.
    ============================================================ */
-let REG = [], _regUnsub = null, _regError = null, _regFoto = null, _regFecha = null, _regAbierto = null, _regMov = null, _regFechaManual = false;
+let _regListo = false, REG = [], _regUnsub = null, _regError = null, _regFoto = null, _regFecha = null, _regAbierto = null, _regMov = null, _regFechaManual = false;
 
 const regRef = (uid, id) => { const { db, doc } = window._fb; return doc(db, ROOT, uid, 'registro', id); };
 const hoyISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
@@ -4997,7 +5243,7 @@ function attachRegistro(uid) {
   detachRegistro();
   const { db, collection, onSnapshot } = window._fb;
   _regUnsub = onSnapshot(collection(db, ROOT, uid, 'registro'), snap => {
-    _regError = null;
+    _regError = null; _regListo = true;
     REG = [];
     snap.forEach(d => REG.push(Object.assign({ id: d.id }, d.data())));
     REG.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.ts || '').localeCompare(a.ts || ''));
@@ -5008,7 +5254,21 @@ function attachRegistro(uid) {
     renderRegistro();
   });
 }
-function detachRegistro() { if (_regUnsub) { try { _regUnsub(); } catch (e) {} } _regUnsub = null; REG = []; }
+function detachRegistro() { if (_regUnsub) { try { _regUnsub(); } catch (e) {} } _regUnsub = null; _regListo = false; REG = []; }
+
+// Si se borró el movimiento con que cuadraba una compra (o se importó otro
+// respaldo), la compra vuelve a "por cuadrar" en vez de perderse de vista.
+// Se llama después de cambios grandes hechos por el usuario, nunca al arrancar.
+async function revisarRegistro() {
+  if (!_regListo) return;
+  const con = new Set(todosLosMovs().filter(({ x }) => x.regId).map(({ x }) => x.id + '|' + x.regId));
+  const sueltos = REG.filter(e => e.estado === 'ok' && !con.has(e.movId + '|' + e.id));
+  for (const e of sueltos) {
+    Object.assign(e, { estado: 'pend', movId: null, monthId: null }); delete e.prevComment;
+    try { await guardarReg(e); } catch (err) { console.error(err); }
+  }
+  if (sueltos.length) renderRegistro();
+}
 
 async function guardarReg(e) {
   const { setDoc } = window._fb;
@@ -5024,7 +5284,6 @@ function nuevoRegistro() {
   document.getElementById('regMonto').value = '';
   document.getElementById('regConcepto').value = '';
   const s = document.getElementById('regShot'); s.className = 'rg-shot'; s.textContent = '📷  Foto de la boleta (opcional)';
-  document.getElementById('regFechaIn').style.display = 'none';
   regPintaFecha(); regSugerir(); regCalces();
   document.getElementById('regModal').classList.add('visible');
   setTimeout(() => document.getElementById('regMonto').focus(), 150);
@@ -5045,13 +5304,15 @@ function regTomarFoto() {
 }
 
 function regPintaFecha() {
-  const hoy = hoyISO(), ayer = new Date(Date.now() - 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  document.getElementById('regFechaTxt').textContent =
-    _regFecha === hoy ? 'Hoy, ' + fmtDia(hoy) : _regFecha === ayer ? 'Ayer, ' + fmtDia(ayer) : fmtDia(_regFecha);
-  document.getElementById('regFechaIn').value = _regFecha;
+  const el = document.getElementById('regFechaIn');
+  if (el.value !== _regFecha) el.value = _regFecha;
+  document.getElementById('regFechaTxt').textContent = _regFecha === hoyISO() ? 'Hoy' : '';
 }
-function regCambiarFecha() { const i = document.getElementById('regFechaIn'); i.style.display = 'block'; i.focus(); if (i.showPicker) try { i.showPicker(); } catch (e) {} }
-function regFechaElegida(v) { if (v) { _regFecha = v; _regFechaManual = true; regPintaFecha(); regCalces(); } document.getElementById('regFechaIn').style.display = 'none'; }
+// El campo queda siempre visible: esconderlo al cambiar cerraba el selector del iPhone
+function regFechaElegida(v) {
+  if (!v) return regPintaFecha();
+  _regFecha = v; _regFechaManual = true; regPintaFecha(); regCalces();
+}
 function regFmtMonto(i) { const n = i.value.replace(/\D/g, ''); i.value = n ? Number(n).toLocaleString('es-CL') : ''; regCalces(); }
 
 // Mientras anotas, busca cargos YA cargados con ese mismo monto, en cualquier mes.
@@ -5177,7 +5438,7 @@ async function cuadrar(regId, monthId, movId) {
   saveState();
   try { await guardarReg(e); } catch (err) { console.error(err); toast('⚠ No se pudo guardar el cuadre'); }
   renderAll(); renderRegistro();
-  toast(`✓ Cuadrado con ${x.description}`);
+  toast(`✓ ${e.concepto} pasó a Movimientos · ${m.label || m.id}`);
 }
 async function descartar(regId, movId) {
   const e = REG.find(r => r.id === regId); if (!e) return;
@@ -5223,7 +5484,10 @@ function abrirRegDet(regId) {
   const e = REG.find(r => r.id === regId); if (!e) return;
   _regAbierto = regId;
   let h = `<div class="md-h"><div><div class="md-c">${escapeHtml(e.concepto)}</div><div class="md-m">${fmtDia(e.fecha)}</div></div>
-    <div class="md-a">${fmtCLP(e.monto)}</div></div>`;
+    <div class="md-a">${fmtCLP(e.monto)}</div></div>
+    <div class="md-row"><label for="reConc">Concepto</label><input class="md-date" id="reConc" value="${escapeHtml(e.concepto)}" autocomplete="off" onchange="editarReg('${e.id}','concepto',this)"></div>
+    ${e.estado === 'ok' ? '' : `<div class="md-row"><label for="reMonto">Monto</label><input class="md-date" id="reMonto" inputmode="numeric" value="${Number(e.monto).toLocaleString('es-CL')}" onchange="editarReg('${e.id}','monto',this)"></div>`}
+    <div class="md-row" style="margin-bottom:12px"><label for="reFecha">Fecha</label><input type="date" class="md-date" id="reFecha" value="${e.fecha || ''}" onchange="editarReg('${e.id}','fecha',this)" onblur="refrescarRegDet('${e.id}')"></div>`;
   if (e.foto) h += `<div class="rg-fotobox" id="regFotoBox">Cargando boleta…</div>`;
   if (e.estado === 'ok') {
     const m = state.months[e.monthId], x = m && m.movements.find(v => v.id === e.movId);
@@ -5258,6 +5522,21 @@ function abrirRegDet(regId) {
     }).catch(() => { const b = document.getElementById('regFotoBox'); if (b) b.textContent = 'No pude cargar la foto'; });
   }
 }
+let _regEditado = false, _regVerListos = false;
+async function editarReg(id, campo, el) {
+  const e = REG.find(r => r.id === id); if (!e) return;
+  const v = campo === 'monto' ? Number(el.value.replace(/\D/g, '')) || 0 : el.value.trim();
+  if (!v) { el.value = campo === 'monto' ? Number(e.monto).toLocaleString('es-CL') : e[campo] || ''; return; }
+  if (v === e[campo]) return;
+  if (campo === 'concepto' && e.estado === 'ok') {
+    const m = state.months[e.monthId], x = m && m.movements.find(y => y.id === e.movId);
+    if (x) { x.comment = (x.comment || '').includes(e.concepto) ? x.comment.replace(e.concepto, () => v) : v; saveState(); renderAll(); }
+  }
+  e[campo] = v; _regEditado = true;
+  if (campo !== 'fecha') refrescarRegDet(id);   // la fecha espera a que se cierre el selector
+  try { await guardarReg(e); } catch (err) { console.error(err); toast('⚠ No se pudo guardar el cambio'); }
+}
+function refrescarRegDet(id) { if (_regEditado && _regAbierto === id) { _regEditado = false; abrirRegDet(id); } }
 function cerrarRegDet() { document.getElementById('regDetModal').classList.remove('visible'); _regAbierto = null; }
 
 /* ── Pestaña ── */
@@ -5272,11 +5551,12 @@ function renderRegistro() {
     ? '<b>Falta un paso en Firebase.</b> El Registro necesita una regla nueva de Firestore. Está en el archivo <code>firestore.rules</code> y en <code>REVISAR.md</code>.'
     : 'No pude cargar el Registro. Revisa la conexión.';
 
-  const tot = REG.reduce((s, e) => s + e.monto, 0), ok = REG.filter(e => e.estado === 'ok').length, sd = REG.filter(e => e.estado === 'sd').length;
+  // Lo cuadrado ya vive en Movimientos (el concepto es su comentario): sale de esta lista
+  const vivos = REG.filter(e => e.estado !== 'ok'), listos = REG.filter(e => e.estado === 'ok'), sd = vivos.length - pend;
+  const plata = L => fmtCLP(L.reduce((s, e) => s + e.monto, 0));
   document.getElementById('regCuadre').innerHTML =
-    `<div><b>REGISTRADO</b><strong>${fmtCLP(tot)}</strong><small>${REG.length} ${REG.length === 1 ? 'compra' : 'compras'}</small></div>` +
-    `<div class="p"><b>POR CUADRAR</b><strong>${pend}</strong><small>${ok} cuadradas</small></div>` +
-    (sd ? `<div><b>SIN DEFINIR</b><strong style="color:var(--text-3)">${sd}</strong><small>no sé cuál fue</small></div>` : '');
+    `<div class="p"><b>POR CUADRAR</b><strong>${plata(vivos)}</strong><small>${vivos.length} ${vivos.length === 1 ? 'compra' : 'compras'}${sd ? ` · ${sd} sin definir` : ''}</small></div>` +
+    `<div><b>YA CUADRADO</b><strong>${plata(listos)}</strong><small>${listos.length ? listos.length + ' en Movimientos' : 'nada todavía'}</small></div>`;
 
   const P = propuestas();
   const pc = document.getElementById('regPropCard');
@@ -5305,8 +5585,9 @@ function renderRegistro() {
   const hasta = todosLosMovs().reduce((s, { x }) => x.date > s ? x.date : s, '');   // último día que cubren tus cartolas
   const estadoDe = e => e.estado === 'ok' ? ['ok', '✓ cuadrado'] : e.estado === 'sd' ? ['sd', 'sin definir']
     : conProp.has(e.id) ? ['pend', 'calza, confirma arriba'] : e.fecha > hasta ? ['sd', 'espera la cartola'] : ['pend', 'sin calce'];
-  const porMes = {};
-  REG.forEach(e => { const k = (e.fecha || '').slice(0, 7); (porMes[k] = porMes[k] || []).push(e); });
+  if (!listos.length) _regVerListos = false;
+  const porMes = {}, verListos = _regVerListos;
+  (verListos ? listos : vivos).forEach(e => { const k = (e.fecha || '').slice(0, 7); (porMes[k] = porMes[k] || []).push(e); });
   L.innerHTML = Object.entries(porMes).map(([k, es]) => {
     const [y, mm] = k.split('-');
     return `<div class="rg-mes">${MONTH_NAMES[+mm - 1]} ${y}<span>${fmtCLP(es.reduce((s, e) => s + e.monto, 0))}</span></div>` +
@@ -5317,7 +5598,10 @@ function renderRegistro() {
           <span class="rg-tag ${cls}">${txt}</span>
           ${txt !== 'sin calce' && e.estado !== 'sd' ? '' : `<button class="rg-mini" onclick="event.stopPropagation();marcarSD('${e.id}')">${e.estado === 'sd' ? 'ya me acordé' : 'no sé cuál fue'}</button>`}
         </div></div></div>`; }).join('');
-  }).join('');
+  }).join('') || '<div class="rg-vacio">Todo cuadrado. Lo que registres de ahora en adelante aparece acá.</div>';
+  if (listos.length) L.innerHTML += `<div class="rg-pie"><button class="r2-link" onclick="_regVerListos=!_regVerListos;renderRegistro()">${
+    verListos ? '‹ Volver a lo pendiente' : `Ver ${listos.length === 1 ? 'la que ya cuadró' : `las ${listos.length} que ya cuadraron`}`}</button></div>`;
+  document.getElementById('regListaTit').textContent = verListos ? 'Ya cuadradas' : 'Por cuadrar';
 }
 
 /* ============================================================
