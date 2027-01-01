@@ -515,6 +515,7 @@ function monthDocRef(uid, id) {
 }
 
 async function saveState(opts) {
+  _dv = null;
   if (!_currentUser || _applyingRemote) return;
   showSaveStatus('saving');
   clearTimeout(_saveTimeout);
@@ -1111,7 +1112,8 @@ function renderPeriodBar() {
   bar.style.display = 'block';
   const S = selectedMonths(), sel = new Set(S.map(m => m.id)), et = etiquetaPeriodo(), i = all.findIndex(m => m.id === S[0].id);
   document.getElementById('pbBack').hidden = !_pag;
-  bar.classList.toggle('sin-mes', !!_pag && ['cobrar', 'repartos'].includes(_pag.t));   // esa página muestra todos los meses
+  bar.classList.toggle('sin-mes', !!_pag && ['cobrar', 'repartos', 'devoluciones', 'cuotas'].includes(_pag.t));   // esa página muestra todos los meses
+  bar.classList.toggle('sin-vista', !!_pag && _pag.t === 'cuadrar');
   document.getElementById('pbL').textContent = et;
   document.getElementById('pbPrev').disabled = S.length !== 1 || i === 0;
   document.getElementById('pbNext').disabled = S.length !== 1 || i === all.length - 1;
@@ -1202,7 +1204,15 @@ function setVista(mio) {
   state.ui.vista = mio ? 'mio' : 'todo';
   saveState(); renderResumen();
 }
-function miParte(m) {
+// Una devolución de algo que compraste (no de una prueba) se trata como esa compra
+// en negativo: mismo tipo y mismo reparto entre personas.
+function devReal(m) {
+  if (!isReversa(m) || m.amount > 0) return m;
+  const d = devoluciones().de[m.id];
+  return d && d.x && !isReversa(d.x) ? { ...m, category: d.x.category || null, person: d.x.person, personSplit: d.x.personSplit, autoUncertain: false, dev: true } : m;
+}
+function miParte(m0) {
+  const m = devReal(m0);
   if (isAdjustment(m.category) && !isReversa(m)) return m;
   const r = repartoDe(m), yo = (state.persons || [])[0];
   if (!Object.keys(r).length) return m;             // sin persona asignada: cuenta como tuyo
@@ -1211,7 +1221,7 @@ function miParte(m) {
   return v === m.amount ? m : { ...m, amount: v };
 }
 function r2Datos() {
-  const all = sortedMonths().map(m => soloMio() ? { ...m, movements: (m.movements || []).map(miParte).filter(Boolean) } : m);
+  const all = sortedMonths().map(m => soloMio() ? { ...m, movements: (m.movements || []).map(miParte).filter(Boolean) } : { ...m, movements: (m.movements || []).map(devReal) });
   const ids = new Set(selectedMonths().map(m => m.id)), sel = all.filter(m => ids.has(m.id));
   return { all, sel, movs: buildPeriod(sel).movements };
 }
@@ -1235,15 +1245,22 @@ function renderResumen() {
    Suma lo anotado en Registro después del último cierre y las cuotas que siguen
    corriendo. El día de cierre se estima con la mediana de tus cartolas. */
 let _curAbierto = null;
+// Compras en cuotas que siguen después de la última cartola. Las "futuras" son las
+// que el banco ya informó pero empieza a cobrar el próximo mes (cuota 0/N).
+function cuotasCorriendo() {
+  const all = sortedMonths(), ult = all[all.length - 1];
+  if (!ult) return [];
+  return all.filter(m => m.year === ult.year && m.monthNum === ult.monthNum).flatMap(mes => (mes.movements || []).concat(mes.futuras || []).map(x => {
+    const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/);
+    return c && +c[2] > 1 && +c[1] < +c[2] && !x.excluded && !isAdjustment(x.category) ? { mes, x, n: +c[1], de: +c[2] } : null;
+  })).filter(Boolean);
+}
 function ciclosAbiertos() {
   const all = sortedMonths(), ult = all[all.length - 1];
   if (!ult || !ult.billDate || ult.monthNum == null) return [];
   const dias = all.filter(m => m.billDate && m.bank !== 'falabella').map(m => +m.billDate.slice(8, 10)).sort((x, y) => x - y);
   const dia = dias.length ? dias[Math.floor(dias.length / 2)] : +ult.billDate.slice(8, 10);
-  const enCuotas = all.filter(m => m.year === ult.year && m.monthNum === ult.monthNum).flatMap(m => m.movements || []).map(x => {
-    const c = String(x.cuotas || '').match(/^(\d+)\/(\d+)$/);
-    return c && +c[2] > 1 && +c[1] < +c[2] && !x.excluded && !isAdjustment(x.category) ? { x, n: +c[1], de: +c[2] } : null;
-  }).filter(Boolean);
+  const enCuotas = cuotasCorriendo();
   const hoy = hoyISO(), out = [];
   let desde = ult.billDate;
   for (let k = 1; k <= 12; k++) {
@@ -1262,7 +1279,7 @@ function ciclosAbiertos() {
 function renderEnCurso() {
   const el = document.getElementById('r2Curso'); if (!el) return;
   const C = ciclosAbiertos(), all = sortedMonths();
-  el.style.display = C.some(x => x.reg.length || x.cuo.length) ? '' : 'none';
+  el.style.display = C.some(x => x.reg.length || x.cuo.length) || cuotasCorriendo().length ? '' : 'none';
   if (el.style.display) return;
   const normal = all.reduce((s, m) => s + totalGasto(m.movements || []), 0) / (all.length || 1) || 1;
   document.getElementById('r2CursoL').innerHTML = '<div class="cur-g">' + C.map(q => {
@@ -1277,7 +1294,7 @@ function renderEnCurso() {
       (on ? `<div class="r2-in">${q.reg.map(e => `<button class="r2-row" onclick="abrirRegDet('${e.id}')"><span><em>${fmtDia(e.fecha)}</em>${escapeHtml(e.concepto)}</span><span class="r2-axa">${fmtCLP(e.monto)}</span></button>`).join('')}
         ${q.cuo.map(z => `<div class="r2-row"><span><em>${z.txt}</em>${escapeHtml(cleanMerchant(z.x.description))}</span><span class="r2-axa">${fmtCLP(z.x.amount)}</span></div>`).join('')}
         ${q.reg.length + q.cuo.length ? '' : '<div class="r2-axd">Nada anotado todavía.</div>'}</div>` : '') + '</div>';
-  }).join('') + '</div>' + (_curAbierto ? `<div class="r2-axd">Solo cuenta lo que anotas en Registro. Un mes normal pasa ${fmtCLP(normal)} por la tarjeta.</div>` : '');
+  }).join('') + '</div>' + (_curAbierto ? `<div class="r2-axd">Solo cuenta lo que anotas en Registro. Un mes normal pasa ${fmtCLP(normal)} por la tarjeta.</div>` : '') + enlaceCuotas();
 }
 
 function renderHero({ all, sel: months, movs }) {
@@ -1296,25 +1313,18 @@ function renderHero({ all, sel: months, movs }) {
       `<span>${n === 1 ? '' : fmtCLP(pm) + ' al mes · '}${n === 1 ? 'vs tu promedio de' : 'promedio histórico'} ${fmtCLP(prom)}</span>`;
 
   // División del gasto: una barra y una fila por eje. Tocar una abre su página
-  const e = porEje(movs), suma = Object.values(e).reduce((s, v) => s + v, 0) || 1, K = ['disc', 'nec', 'comp', 'sd'].filter(k => e[k] > 0);
+  const e = porEje(movs), suma = Object.values(e).reduce((s, v) => s + Math.max(0, v), 0) || 1, K = ['disc', 'nec', 'comp', 'sd'].filter(k => e[k] > 0);
   const rev = movs.filter(m => !m.excluded && isReversa(m)).reduce((s, m) => s + reversaAmount(m), 0);
   document.getElementById('r2Ejes').innerHTML = `<div class="ej-bar">${K.map(k => `<i style="flex:${e[k]};background:${EJES[k].c}"></i>`).join('')}</div>` +
     K.map(k => `<button class="ej" onclick="irPagina({t:'eje',k:'${k}'})"><i class="r2-dot" style="background:${EJES[k].c}"></i>
       <span class="ej-n">${EJES[k].n}<small>${EJES[k].d}</small></span><span class="ej-p">${(e[k] / suma * 100).toFixed(0)}%</span><span class="ej-v">${fmtCLP(e[k])}</span>${FLECHA}</button>`).join('') +
     (rev ? `<div class="r2-note">Devoluciones: ${fmtCLP(rev)}, ya descontadas del total.</div>` : '');
 
-  // Con un solo mes, lo que dice la cartola. Es una sola: no cambia con "Lo mío"
-  const car = document.getElementById('r2Cartola');
-  car.style.display = n === 1 ? '' : 'none';
-  if (n === 1) {
-    const m = crudo[0], L = m.movements || [];
-    const abonos = L.filter(x => !x.excluded && x.category === 'AJUSTES > Abono TC').reduce((s, x) => s + x.amount, 0);
-    let fut = 0;
-    L.forEach(x => { const q = !x.excluded && !isAdjustment(x.category) && esCuotas(x); if (q && q.n < q.de) fut += x.amount * (q.de - q.n); });
-    document.getElementById('r2CartolaT').textContent = m.payDate ? `Cartola: ${fmtCLP(m.billAmount || 0)}, pagar hasta el ${fmtDate(m.payDate)}` : 'Lo que dice la cartola';
-    document.getElementById('r2Strip').innerHTML = [['Facturado', fmtCLP(m.billAmount || 0)], ['Abonos', fmtCLP(abonos)], ['Pagar hasta', m.payDate ? fmtDate(m.payDate) : '—'], ['Cuotas a futuro', fmtCLP(fut)]]
-      .map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('');
-  }
+  // La cuenta del banco. Es una sola: no cambia con "Lo mío"
+  const Q = crudo.map(cuadratura).filter(r => r.dif !== null), okQ = Q.filter(r => r.ok).length, m1 = crudo[0];
+  document.getElementById('r2Cartola').innerHTML = (n === 1
+    ? `<span>Cartola ${fmtCLP(m1.billAmount || 0)}${m1.payDate ? `<small>Pagar hasta el ${fmtDia(m1.payDate)}</small>` : ''}</span>${chipCuadra(cuadratura(m1))}`
+    : `<span>Cuadrar con la cartola</span><em class="cq-c ${okQ === Q.length ? 'ok' : 'no'}">${okQ} de ${Q.length} cuadran</em>`) + FLECHA;
 }
 const FLECHA = '<svg class="fl" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 
@@ -1329,7 +1339,8 @@ function pickCobrar(b) {
      mov.cobro = { MAMA: { pago, cond, fecha, lote } }
    pago = lo que te devolvió · cond = lo que le perdonaste, que pasa a ser gasto
    tuyo (ver repartoDe) · lote = agrupa los cargos marcados juntos, para deshacer. */
-function parteDe(m) {   // { persona: monto } según asignación o split, sin mirar pagos
+function parteDe(m0) {   // { persona: monto } según asignación o split, sin mirar pagos
+  const m = devReal(m0);
   const amt = isReversa(m) ? reversaAmount(m) : m.amount;
   if (!m.personSplit) return m.person ? { [m.person]: amt } : {};
   return Object.fromEntries(Object.entries(m.personSplit).map(([p, pct]) => [p, amt * pct / 100]));
@@ -1345,9 +1356,11 @@ function repartoDe(m) {   // igual, pero lo perdonado se le suma a la primera pe
 function deudasDe(months) {   // { persona: [{ mes, m, debe, pago, cond, pend, c }] }
   const yo = (state.persons || [])[0], o = {};
   months.forEach(mes => (mes.movements || []).forEach(m => {
-    if (m.excluded || isAdjustment(m.category)) return;
-    Object.entries(parteDe(m)).forEach(([p, v]) => {
-      const debe = Math.round(v); if (p === yo || !debe) return;
+    if (m.excluded || isAdjustment(m.category) || devReal(m).dev) return;
+    // Lo que devolviste de una compra compartida baja lo que te deben por ella
+    const q = m.amount > 0 && !isReversa(m) && devoluciones().vuelto[m.id] ? 1 - devoluciones().vuelto[m.id] / m.amount : 1;
+    Object.entries(parteDe(m)).forEach(([p, v0]) => {
+      const debe = Math.round(v0 * q), v = v0; if (p === yo || !Math.round(v) || (!debe && !(m.cobro || {})[p])) return;
       const c = (m.cobro || {})[p], pago = c ? c.pago : 0, cond = c ? c.cond : 0;
       (o[p] = o[p] || []).push({ mes, m, debe, pago, cond, pend: debe - pago - cond, c });
     });
@@ -1367,26 +1380,30 @@ function renderCobrar() {
   const viejos = mesesSinDefinir(sel), fuera = viejos.reduce((s, x) => s + x.v, 0);
   const card = document.getElementById('r2CobrarCard');
   const disp = repartosDisparejos().length;
-  card.style.display = L.length || fuera || disp || (state.persons || []).length > 1 ? '' : 'none';
+  const DV = devoluciones(), nd = DV.sumas.length + DV.sueltas.length, sd = DV.abiertas.filter(c => !esPrueba(c.x)).length, vd = DV.abiertas.reduce((s, c) => s + DV.falta(c), 0);
+  card.style.display = L.length || fuera || disp || vd || nd || (state.persons || []).length > 1 ? '' : 'none';
   document.getElementById('r2Cobrar').innerHTML = (fuera ? `<button class="alerta" onclick="irPagina({t:'cobrar'})"><span><b>${viejos.length === 1 ? escapeHtml(nombreMes(viejos[0].mes)) + ' está' : viejos.length + ' meses están'} sin definir</b>
       Son ${fmtCLP(fuera)} de otros. Marca si te pagaron.</span>${FLECHA}</button>` : '') +
+    (nd || sd ? `<button class="alerta" onclick="irPagina({t:'devoluciones'})"><span><b>${nd ? (nd === 1 ? 'Hay una devolución' : `Hay ${nd} devoluciones`) + ' por revisar' : sd === 1 ? 'Una compra: ¿prueba o tuya?' : `${sd} compras: ¿pruebas o tuyas?`}</b>
+      ${vd ? `Quedan ${fmtCLP(vd)} sin volver.` : 'Dime de qué compra es.'}</span>${FLECHA}</button>`
+      : vd ? `<button class="r2-hl" onclick="irPagina({t:'devoluciones'})"><b>Devoluciones</b><span>esperando</span><i>${fmtCLP(vd)}</i>${FLECHA}</button>` : '') +
     (disp ? `<button class="alerta" onclick="irPagina({t:'repartos'})"><span><b>${disp === 1 ? 'Una compra está dividida' : disp + ' compras están divididas'} distinto según el mes</b>
       Revisa si las otras cuotas también se comparten.</span>${FLECHA}</button>` : '') + L.map(({ p, D, pend }) => {
     const debe = D.filter(d => d.pend).sort(ordenCargos), n = debe.length;
     const on = _cobOpen.has(p), P = escapeHtml(p);
     const lotes = {}; D.filter(d => d.c).forEach(d => (lotes[d.c.lote] = lotes[d.c.lote] || []).push(d));
     return `<button class="r2-hl${on ? ' on' : ''}" aria-expanded="${on}" data-p="${P}" onclick="pickCobrar(this)">
-      <b>${P}</b><span>${n ? n + (n === 1 ? ' cargo' : ' cargos') : ''}</span>${n ? `<i>${fmtCLP(pend)}</i>` : '<i class="cob-ok">✓ Pagado</i>'}${FLECHA}</button>` +
+      <b>${P}</b><span>${n ? n + (n === 1 ? ' cargo' : ' cargos') : ''}</span>${n ? (pend < 0 ? `<i class="cob-ok">${fmtCLP(-pend)} a su favor</i>` : `<i>${fmtCLP(pend)}</i>`) : '<i class="cob-ok">✓ Pagado</i>'}${FLECHA}</button>` +
       (on ? `<div class="r2-in">${debe.slice(0, 12).map(({ m, mes, pend }) => `<button class="r2-row" onclick="openMovDetail('${mes.id}','${m.id}')">
         <span><em>${fechaCargo(m, mes)}</em>${escapeHtml(cleanMerchant(m.description))}</span><span class="r2-axa">${fmtCLP(pend)}</span></button>`).join('')}
         ${n > 12 ? `<div class="r2-axd">y ${n - 12} más</div>` : ''}
-        ${n ? `<button class="primary cob-btn" data-p="${P}" onclick="abrirCobro(this.dataset.p)">Marcar pagado</button>` : ''}
+        ${n && pend > 0 ? `<button class="primary cob-btn" data-p="${P}" onclick="abrirCobro(this.dataset.p)">Marcar pagado</button>` : ''}
         ${Object.entries(lotes).map(([k, ds]) => { const cond = sumar(ds, 'cond');
           return `<div class="cob-lote"><span><b>✓ Te pagó ${fmtCLP(sumar(ds, 'pago'))}</b>${cond ? `<b class="cob-cond">Perdonaste ${fmtCLP(cond)}</b>` : ''}
             <small>${fmtDia(ds[0].c.fecha)} · ${ds.length === 1 ? escapeHtml(cleanMerchant(ds[0].m.description)) : ds.length + ' cargos'}</small></span>
             <button class="r2-link" onclick="deshacerCobro('${k}')">Deshacer</button></div>`; }).join('')}</div>` : '');
   }).join('') +
-    (L.length ? `<div class="r2-tot"><span>${sumar(L, 'pend') ? 'Te deben' : 'Nada pendiente'}</span><i>${fmtCLP(sumar(L, 'pend'))}</i></div>` : '') +
+    (L.length ? `<div class="r2-tot"><span>${sumar(L, 'pend') > 0 ? 'Te deben' : sumar(L, 'pend') < 0 ? 'Tú debes' : 'Nada pendiente'}</span><i>${fmtCLP(Math.abs(sumar(L, 'pend')))}</i></div>` : '') +
     (sumar(L, 'pago') || sumar(L, 'cond') ? `<div class="r2-axd">Ya te pagaron ${fmtCLP(sumar(L, 'pago'))}${sumar(L, 'cond') ? ` y perdonaste ${fmtCLP(sumar(L, 'cond'))}` : ''}.</div>` : '') +
     (!L.length ? '<div class="r2-axd">En este período no hay cargos de otros.</div>' : '') +
     `<button class="ghost cob-btn" onclick="irPagina({t:'repartos'})">Analizar divisiones</button>`;
@@ -1461,7 +1478,7 @@ function renderMesAMes({ all, sel }) {
   data.forEach((d, i) => {
     const x = i * bw + (bw - w) / 2, on = ids.has(d.m.id); let y = H - pb;
     ['sd', 'disc', 'nec', 'comp'].forEach(k => {
-      const h = d.e[k] / mx * (H - pb - 8); y -= h;
+      const h = Math.max(0, d.e[k]) / mx * (H - pb - 8); y -= h;
       if (h > 0) s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${EJES[k].c}" opacity="${on ? 1 : .22}"/>`;
     });
     if ((data.length - 1 - i) % cada === 0)
@@ -1749,7 +1766,7 @@ function parseRows(rows, fileName) {
   }
 
   const COL_CAT = 1, COL_DATE = 2, COL_DESC = 3, COL_CUOTAS = 6, COL_AMOUNT = 7;
-  const movements = [];
+  const movements = [], futuras = [];
 
   for (let i = dataStartIdx; i < rows.length; i++) {
     const row = rows[i];
@@ -1759,14 +1776,16 @@ function parseRows(rows, fileName) {
     const amount = parseAmount(row[COL_AMOUNT]);
     if (!desc || !amount) continue;
 
-    // Saltar bloque informativo del banco
     const catUpper = cat ? String(cat).toUpperCase() : '';
-    if (catUpper.includes('INFORMACI') && catUpper.includes('CUOTA')) continue;
-
-    // Saltar cuotas 0/N (informativas)
     const cuotasRaw = row[COL_CUOTAS] ? String(row[COL_CUOTAS]).trim() : '01/01';
     const cuotaMatch = cuotasRaw.match(/^0+\/(\d+)$/);
-    if (cuotaMatch && parseInt(cuotaMatch[1]) > 1) continue;
+    // Compras en cuotas que todavía no se cobran (cuota 0/N): no son gasto de
+    // este mes, pero se guardan aparte para "Lo que viene"
+    if ((cuotaMatch && parseInt(cuotaMatch[1]) > 1) || (catUpper.includes('INFORMACI') && catUpper.includes('CUOTA'))) {
+      const f = parseDate(row[COL_DATE]);
+      if (cuotaMatch) futuras.push({ date: f ? f.toISOString().slice(0, 10) : null, description: extractDescParts(desc).clean, cuotas: cuotasRaw, amount });
+      continue;
+    }
 
     const date = parseDate(row[COL_DATE]);
     const parts = extractDescParts(desc);
@@ -1819,6 +1838,7 @@ function parseRows(rows, fileName) {
     payDate: payDate ? payDate.toISOString().slice(0,10) : null,
     fileName: fileName,
     importedAt: new Date().toISOString(),
+    futuras: futuras,
     movements: movements
   };
 }
@@ -1938,6 +1958,7 @@ function applyAutoCategorize(movs) {
   let auto = 0, manual = 0, uncertain = 0;
   const idx = indiceCats();
   movs.forEach(m => {
+    if (!m.category && esPagoTC(m)) m.category = 'AJUSTES > Abono TC';   // un pago nunca es gasto
     if (!m.category) {
       const result = autoCategorizeWithConfidence(m.descriptionRaw || m.description, idx);
       if (result) {
@@ -2133,9 +2154,256 @@ function isAdjustment(catStr) {
 function isReversa(m) {
   return m.category === 'AJUSTES > Reversa';
 }
+/* Cuánto pesa en tu gasto algo marcado como "Reversa":
+     prueba de compra (positivo)  → nada, la plata vuelve
+     devolución de una prueba     → nada
+     devolución de una compra tuya → descuenta lo que volvió
+   Mientras no se sabe de qué compra es, no descuenta nada y se pregunta. */
 function reversaAmount(m) {
-  // El banco a veces registra reversas con monto positivo — siempre las tratamos como negativo
-  return m.amount > 0 ? -m.amount : m.amount;
+  if (m.amount > 0) return 0;
+  const D = devoluciones(), de = D.de[m.id];
+  if (de === 'gasto') return m.amount;
+  if (de) return isReversa(de.x) ? 0 : m.amount;
+  return D.raices.has(raizCom(m)) ? 0 : m.amount;
+}
+
+/* ============================================================
+   DEVOLUCIONES: qué devolución es de qué compra
+   ============================================================
+   Se guarda en los movimientos:
+     devolución.devDe = id de la compra, o 'gasto' (se descuenta y ya)
+     compra.prueba = true   la confirmaste como prueba (las de hasta $10.000 no hace falta)
+     compra.devOk  = fecha  ya volvió por otro lado, no se espera más
+     compra.devNo  = true   dijiste que NO a la suma de varias devoluciones
+   Si hay una compra anterior del mismo comercio por el mismo monto exacto, se
+   emparejan solas. Las demás se preguntan en la página "devoluciones". */
+const raizCom = x => { const t = merchKey(x).split(' ').filter(Boolean); return (t.length > 1 && PASARELAS.has(t[0]) ? t[1] : t[0]) || ''; };
+let _dv = null, _dvDe = null;
+function devoluciones() {
+  if (_dv && _dvDe === state.months) return _dv;
+  const T = todosLosMovs().filter(({ x }) => !x.excluded && !isAdjustment(x.category) && x.date).map(({ m, x }) => ({ mes: m, x })), por = {};
+  T.forEach(z => { por[z.x.id] = z; });
+  const R = T.filter(z => z.x.amount < 0 && isReversa(z.x)).sort((p, q) => p.x.date.localeCompare(q.x.date));
+  const C = T.filter(z => z.x.amount > 0), P = C.filter(z => isReversa(z.x));
+  const de = {}, vuelto = {}, exacta = new Set();
+  const unir = (r, c) => { de[r.x.id] = c; vuelto[c.x.id] = (vuelto[c.x.id] || 0) - r.x.amount; };
+  const falta = c => (isReversa(c.x) ? c.x.amount : totalCompra(c.x)) - (vuelto[c.x.id] || 0);
+  const sirve = (r, c) => c.x.date <= r.x.date && diasEntre(c.x.date, r.x.date) <= 200 && raizCom(c.x) === raizCom(r.x);
+  R.forEach(r => { if (r.x.devDe === 'gasto') de[r.x.id] = 'gasto'; else if (r.x.devDe && por[r.x.devDe]) unir(r, por[r.x.devDe]); });
+  R.filter(r => !de[r.x.id]).forEach(r => {
+    const c = C.filter(c => sirve(r, c) && !vuelto[c.x.id] && !c.x.devOk && falta(c) === -r.x.amount)
+      .sort((p, q) => isReversa(q.x) - isReversa(p.x) || q.x.date.localeCompare(p.x.date))[0];
+    if (c) { unir(r, c); exacta.add(r.x.id); }
+  });
+  const abiertas = P.filter(c => !c.x.devOk && falta(c) > 0), solas = R.filter(r => !de[r.x.id]);
+  // Una compra devuelta en partes: varias devoluciones que suman justo lo que falta
+  const sumas = [], usadas = new Set();
+  abiertas.forEach(c => {
+    if (c.x.devNo) return;
+    const L = R.filter(r => (!de[r.x.id] || exacta.has(r.x.id)) && !usadas.has(r.x.id) && sirve(r, c)).slice(-12), f = falta(c);
+    let mejor = null;
+    const busca = (i, S, s) => {
+      if (S.length > 1 && s === f && S.some(r => !de[r.x.id])) { if (!mejor || S.length < mejor.length) mejor = S; return; }
+      if (S.length === 4 || s >= f) return;
+      for (let k = i; k < L.length; k++) busca(k + 1, S.concat(L[k]), s - L[k].x.amount);
+    };
+    busca(0, [], 0);
+    if (mejor) { mejor.forEach(r => usadas.add(r.x.id)); sumas.push({ c, L: mejor }); }
+  });
+  _dvDe = state.months;
+  return _dv = { de, vuelto, falta, exacta, abiertas, sumas, sueltas: solas.filter(r => !usadas.has(r.x.id)), raices: new Set(P.map(c => raizCom(c.x))),
+    candidatas: r => sinRepetirCompra(C.filter(c => sirve(r, c) && !c.x.devOk && falta(c) >= -r.x.amount)).sort((p, q) => (falta(q) === -r.x.amount) - (falta(p) === -r.x.amount) || q.x.date.localeCompare(p.x.date)),
+    de_: id => R.filter(r => de[r.x.id] && de[r.x.id].x && de[r.x.id].x.id === id) };
+}
+// De una compra en cuotas se muestra solo la primera cuota cargada
+function sinRepetirCompra(L) {
+  const o = {};
+  L.forEach(z => { const c = esCuotas(z.x), k = c ? kCuota(z.x, c) + '|' + Math.round(z.x.amount / 10) : z.x.id; if (!o[k] || (c && c.n < esCuotas(o[k].x).n)) o[k] = z; });
+  return Object.values(o);
+}
+// Cambia movimientos y deja el aviso con Deshacer
+function cambiarDev(L, fn, msg) {
+  const K = ['devDe', 'prueba', 'devOk', 'devNo'], antes = L.map(x => [x.id, K.map(k => x[k])]);
+  L.forEach(fn); saveState(); renderAll();
+  toast('✓ ' + msg, () => {
+    const o = Object.fromEntries(antes);
+    todosLosMovs().forEach(({ x }) => { if (o[x.id]) K.forEach((k, i) => { if (o[x.id][i] === undefined) delete x[k]; else x[k] = o[x.id][i]; }); });
+    saveState(); renderAll();
+  });
+}
+const movPorId = id => { const z = todosLosMovs().find(({ x }) => x.id === id); return z && z.x; };
+function devSuma(i, si) {
+  const s = devoluciones().sumas[i]; if (!s) return;
+  if (si) cambiarDev(s.L.map(r => r.x), x => { x.devDe = s.c.x.id; }, `${s.L.length} devoluciones unidas a la compra del ${fmtDia(s.c.x.date)}`);
+  else cambiarDev([s.c.x], x => { x.devNo = true; }, 'Van por separado');
+}
+function devUnir(rid, cid) {
+  const r = movPorId(rid), c = movPorId(cid); if (!r) return;
+  cambiarDev([r], x => { x.devDe = cid; }, c ? `Es de la compra del ${fmtDia(c.date)}` : 'Se descuenta de tu gasto');
+}
+function devPrueba(id) { cambiarDev([movPorId(id)], x => { x.prueba = true; }, 'Es una prueba. Queda esperando la devolución'); }
+function devVolvio(ids) { const L = ids.map(movPorId).filter(Boolean); cambiarDev(L, x => { x.prueba = true; x.devOk = hoyISO(); }, L.length === 1 ? 'Ya volvió' : `${L.length} listas, ya volvieron`); }
+
+let _devMas = null, _devListas = false;
+// Regla de Seba: en su trabajo (FLOW B2B) prueba con artículos baratos. Hasta
+// $10.000 se toma como prueba; sobre eso puede ser compra suya y se pregunta.
+const TOPE_PRUEBA = 10000;
+const esPrueba = x => !!x.prueba || (x.amount <= TOPE_PRUEBA && !esCuotas(x));
+const esVieja = c => diasEntre(c.x.date, hoyISO()) > 180;
+function paginaDevoluciones() {
+  const D = devoluciones(), tot = D.abiertas.reduce((s, c) => s + D.falta(c), 0), n = D.sumas.length + D.sueltas.length;
+  const nota = x => x.comment || x.userNote || '', fecha = fmtDia;
+  const monto = c => fmtCLP(isReversa(c.x) ? c.x.amount : totalCompra(c.x)), ver = z => `onclick="openMovDetail('${z.mes.id}','${z.x.id}')"`;
+  let h = `<div class="pg-h"><h2>Devoluciones</h2><p>Las pruebas quedan fuera de tu gasto. Si era una compra tuya, solo se descuenta lo que devolviste.</p>
+    <div class="pg-v">${fmtCLP(tot)}<small>sin volver</small></div></div>`;
+  const preguntas = D.sumas.map((s, i) => `<div class="dv"><div class="dv-q">¿Estas ${s.L.length} devoluciones son de la compra del ${fecha(s.c.x.date)}?</div>
+      <div class="dv-r"><span>${escapeHtml(cleanMerchant(s.c.x.description))}</span><i>${monto(s.c)}</i></div>
+      ${s.L.map(r => `<div class="dv-r dv-s"><span>Devuelto el ${fecha(r.x.date)}</span><i>${fmtCLP(r.x.amount)}</i></div>`).join('')}
+      <div class="dv-ok">✓ Suman justo ${fmtCLP(s.L.reduce((q, r) => q - r.x.amount, 0))}</div>
+      <div class="dv-a"><button class="primary" onclick="devSuma(${i},true)">Sí</button><button class="ghost" onclick="devSuma(${i},false)">No, van aparte</button></div></div>`)
+    .concat(D.sueltas.slice().reverse().map(r => {
+      const C = D.candidatas(r), on = _devMas === r.x.id, V = on ? C : C.slice(0, 3);
+      return `<div class="dv"><div class="dv-q">¿De qué compra es esta devolución?</div>
+        <div class="dv-r"><span>${escapeHtml(cleanMerchant(r.x.description))}, ${fecha(r.x.date)}${nota(r.x) ? `<small>${escapeHtml(nota(r.x))}</small>` : ''}</span><i>${fmtCLP(r.x.amount)}</i></div>
+        ${V.map(c => `<button class="dv-c" onclick="devUnir('${r.x.id}','${c.x.id}')"><span>${fecha(c.x.date)}${nota(c.x) ? ' · ' + escapeHtml(nota(c.x)) : ''}<small>${D.falta(c) === -r.x.amount ? 'Completa' : `Una parte. Quedan ${fmtCLP(D.falta(c) + r.x.amount)}`}</small></span><i>${monto(c)}</i></button>`).join('')}
+        ${C.length > V.length ? `<button class="r2-link dv-l" onclick="_devMas='${r.x.id}';renderResumen()">Ver ${C.length - V.length} más</button>` : ''}
+        <button class="dv-c" onclick="devUnir('${r.x.id}','gasto')"><span>No está en la lista<small>Se descuenta de tu gasto de ${escapeHtml(nombreMes(r.mes))}</small></span></button></div>`;
+    }));
+  const fila = c => { const v = D.vuelto[c.x.id] || 0, z = c.x;
+    return `<div class="dv"><button class="dv-r dv-t" ${ver(c)}><span>${escapeHtml(nota(z) || cleanMerchant(z.description))}<small>${fecha(z.date)}${esCuotas(z) ? ` · cuota ${esCuotas(z).n} de ${esCuotas(z).de}` : ''}${v ? ` · volvieron ${fmtCLP(v)}` : ''}</small></span><i>${fmtCLP(D.falta(c))}</i></button>
+      <div class="dv-a">${esPrueba(z) ? `<button class="ghost" onclick="devVolvio(['${z.id}'])">Ya volvió</button>` : ''}<button class="ghost" onclick="abrirClasificar('${c.mes.id}','${z.id}')">${v ? 'Me quedé con el resto' : 'Compra mía'}</button>
+        ${esPrueba(z) ? '' : `<button class="ghost" onclick="devPrueba('${z.id}')">Fue prueba</button>`}</div></div>`; };
+  const enSuma = new Set(D.sumas.map(s => s.c.x.id));
+  const A = D.abiertas.filter(c => !enSuma.has(c.x.id)).sort((p, q) => q.x.date.localeCompare(p.x.date)), def = A.filter(c => !esPrueba(c.x)), pru = A.filter(c => esPrueba(c.x)), esp = pru.filter(c => !esVieja(c)), vie = pru.filter(esVieja);
+  const listas = todosLosMovs().map(({ m, x }) => ({ mes: m, x })).filter(({ x }) => x.amount > 0 && !x.excluded && ((isReversa(x) && (x.devOk || D.falta({ x }) <= 0)) || (!isReversa(x) && D.vuelto[x.id]))).sort((p, q) => q.x.date.localeCompare(p.x.date));
+  const izq = (n ? tarjetaPg(`Llegaron devoluciones <span class="pg-n">${n}</span>`, preguntas.join('')) : '') +
+    (def.length ? tarjetaPg(`¿Prueba o compra tuya? <span class="pg-n">${def.length}</span>`, `<p class="cg-p">No cuentan en tu gasto hasta que me digas. Las de menos de $10.000 ya las tomo como pruebas.</p>` + def.map(fila).join('')) : '');
+  const der = (esp.length ? tarjetaPg(`Pruebas esperando <span class="pg-n">${esp.length}</span>`, esp.map(fila).join('')) : '') +
+    (vie.length ? tarjetaPg(`De hace más de 6 meses <span class="pg-n">${vie.length}</span>`, (vie.length > 1 ? `<button class="dv-todas" onclick="devVolvio(${escapeHtml(JSON.stringify(vie.map(c => c.x.id)))})">Eran pruebas y ya volvieron todas</button>` : '') + vie.map(fila).join('')) : '') +
+    (listas.length ? `<details class="card r2-card dv-d" ${_devListas ? 'open' : ''} ontoggle="_devListas=this.open"><summary>Ya resueltas <span class="pg-n">${listas.length}</span>${FLECHA}</summary>${listas.map(c => { const v = D.vuelto[c.x.id] || 0, t = isReversa(c.x) ? c.x.amount : totalCompra(c.x);
+      return `<button class="dv-r dv-t" ${ver(c)}><span>${escapeHtml(nota(c.x) || cleanMerchant(c.x.description))}<small>${fecha(c.x.date)} · ${c.x.devOk ? 'volvió por otro lado' : v >= t ? 'volvió completa' : `volvieron ${fmtCLP(v)}, te quedaste con ${fmtCLP(t - v)}`}</small></span><i>${fmtCLP(t)}</i></button>`; }).join('')}</details>` : '');
+  return h + (izq || der ? (izq && der ? `<div class="pg-g"><div>${izq}</div><div>${der}</div></div>` : izq + der) : '<div class="card r2-card"><div class="rg-vacio">No hay devoluciones pendientes.</div></div>');
+}
+
+/* ============================================================
+   CUOTAS: cuánto viene cada mes, qué termina, y si llegó lo que tocaba
+   ============================================================ */
+const mesMas = (m, k) => { const t = m.year * 12 + m.monthNum + k; return { year: Math.floor(t / 12), monthNum: t % 12 }; };
+const nombreMas = (m, k) => { const q = mesMas(m, k); return MONTH_NAMES[q.monthNum].charAt(0) + MONTH_NAMES[q.monthNum].slice(1).toLowerCase() + ' ' + q.year; };
+// El nombre que le pusiste, en el movimiento o en tu Registro
+function nombreCargo(x) {
+  if (x.comment || x.userNote) return x.comment || x.userNote;
+  const r = x.date && REG.find(e => e.estado !== 'ok' && e.concepto && e.concepto !== 'Sin concepto' && calzaMonto(e, x) && diasEntre(e.fecha, x.date) <= 5);
+  return r ? r.concepto : cleanMerchant(x.description);
+}
+function enlaceCuotas() {
+  const L = cuotasCorriendo(); if (!L.length) return '';
+  const R = revisarCuotas(), mal = R ? R.faltan.length : 0;
+  return `<button class="cq-m cu-ir" onclick="irPagina({t:'cuotas'})"><span>Todas tus cuotas<small>${mal ? `<b class="cu-mal">${mal === 1 ? 'Una cuota no llegó' : mal + ' cuotas no llegaron'}</b>` : `${L.length} ${L.length === 1 ? 'compra' : 'compras'} por pagar`}</small></span><i class="cu-v">${fmtCLP(L.reduce((s, q) => s + q.x.amount * (q.de - q.n), 0))}</i>${FLECHA}</button>`;
+}
+/* Compara la última cartola con la anterior: cada compra que seguía debía traer su
+   cuota siguiente. Se busca por fecha, nombre y total de cuotas; si el banco cambió
+   la fecha o el nombre, por total de cuotas y monto. */
+function revisarCuotas() {
+  const all = sortedMonths().filter(m => m.bank !== 'falabella'), ult = all[all.length - 1], ant = all[all.length - 2];
+  if (!ult || !ant || ult.monthNum == null || ult.year * 12 + ult.monthNum !== ant.year * 12 + ant.monthNum + 1) return null;
+  const libres = new Set((ult.movements || []).filter(esCuotas)), faltan = [], ok = [];
+  const esperadas = (ant.movements || []).concat(ant.futuras || []).filter(x => { const c = esCuotas(x); return c && c.n < c.de && !x.excluded; });
+  const toma = (x, f) => { const c = esCuotas(x), q = [...libres].find(y => { const d = esCuotas(y); return d.de === c.de && d.n === c.n + 1 && Math.abs(y.amount - x.amount) <= c.de && f(y); }); if (q) { libres.delete(q); ok.push(q); } return q; };
+  const resto = esperadas.filter(x => !toma(x, y => kCuota(y, esCuotas(y)) === kCuota(x, esCuotas(x))));
+  resto.forEach(x => { if (!toma(x, () => true)) faltan.push(x); });
+  return { ult, ant, ok, faltan };
+}
+function paginaCuotas() {
+  const L = cuotasCorriendo().sort((p, q) => (q.de - q.n) * q.x.amount - (p.de - p.n) * p.x.amount), all = sortedMonths(), ult = all[all.length - 1], yo = (state.persons || [])[0];
+  if (!L.length) return '<div class="pg-h"><h2>Cuotas</h2></div><div class="card r2-card"><div class="rg-vacio">No tienes cuotas por pagar.</div></div>';
+  const tot = L.reduce((s, q) => s + q.x.amount * (q.de - q.n), 0), max = Math.max(...L.map(q => q.de - q.n)), R = revisarCuotas();
+  const mia = q => q.x.personSplit || (q.x.person && q.x.person !== yo) ? (repartoDe(q.x)[yo] || 0) : q.x.amount, otros = tot - L.reduce((s, q) => s + mia(q) * (q.de - q.n), 0);
+  const M = Array.from({ length: max }, (_, i) => { const k = i + 1, V = L.filter(q => q.n + k <= q.de); return { k, v: V.reduce((s, q) => s + q.x.amount, 0), fin: V.filter(q => q.n + k === q.de) }; }), mx = Math.max(...M.map(m => m.v));
+  const meses = M.map(m => `<div class="cu-m"><div class="cu-h"><span>${nombreMas(ult, m.k)}</span><i>${fmtCLP(m.v)}</i></div><div class="cu-b"><i style="width:${(m.v / mx * 100).toFixed(1)}%"></i></div>
+      ${m.fin.length ? `<small>Termina${m.fin.length > 1 ? 'n' : ''} ${lista(m.fin.map(q => escapeHtml(nombreCargo(q.x))))}</small>` : ''}</div>`).join('') +
+    `<div class="cu-m cu-l"><div class="cu-h"><span>${nombreMas(ult, max + 1)}</span><i>${fmtCLP(0)}</i></div><small>Quedas libre, si no compras nada más en cuotas.</small></div>`;
+  const compras = L.map(q => { const r = q.de - q.n, cuerpo = `<span>${escapeHtml(nombreCargo(q.x))}<small>${q.n ? `Vas en la ${q.n} de ${q.de}` : `${q.de} cuotas, parte en ${nombreMas(ult, 1).toLowerCase()}`} · termina en ${nombreMas(ult, r).toLowerCase()}</small></span><i>${fmtCLP(q.x.amount)}<small>quedan ${fmtCLP(q.x.amount * r)}</small></i>`;
+    return q.x.id ? `<button class="dv-r dv-t cu-c" onclick="openMovDetail('${q.mes.id}','${q.x.id}')">${cuerpo}</button>` : `<div class="dv-r dv-t cu-c">${cuerpo}</div>`; }).join('');
+  const rev = !R ? '' : tarjetaPg(`Revisión de ${escapeHtml(nombreMes(R.ult).toLowerCase())}`, R.faltan.length
+    ? `<p class="cg-p">${R.faltan.length === 1 ? 'Esta cuota tocaba y no llegó' : 'Estas cuotas tocaban y no llegaron'} en la cartola. Puede que la hayas pagado antes o que el banco la haya corrido.</p>` +
+      R.faltan.map(x => { const c = esCuotas(x); return `<div class="dv-r"><span>${escapeHtml(nombreCargo(x))}<small>cuota ${c.n + 1} de ${c.de}</small></span><i>${fmtCLP(x.amount)}</i></div>`; }).join('')
+    : `<div class="dv-ok">✓ ${R.ok.length === 0 ? 'No tocaba ninguna cuota' : R.ok.length === 1 ? 'Llegó la cuota que tocaba' : `Llegaron las ${R.ok.length} cuotas que tocaban`}</div>`);
+  return `<div class="pg-h"><h2>Cuotas</h2><p>Lo que ya debes en cuotas después de la cartola de ${escapeHtml(nombreMes(ult).toLowerCase())}.</p><div class="pg-v">${fmtCLP(tot)}</div>
+      ${Math.round(otros) > 0 ? `<div class="pg-s">${fmtCLP(otros)} son de otros</div>` : ''}</div>
+    <div class="pg-g"><div>${tarjetaPg('Mes a mes', meses)}${rev}</div><div>${tarjetaPg(`Compras <span class="pg-n">${L.length}</span>`, compras)}</div></div>`;
+}
+
+/* ============================================================
+   CUADRAR CON LA CARTOLA
+   ============================================================
+   La misma cuenta del banco: cartola anterior − pagos + todo lo del mes.
+   No mira categorías, personas ni excluidos: solo lo que vino en el Excel. */
+const esPagoTC = x => x.category === 'AJUSTES > Abono TC' || /MONTO CANCELADO|PAGO PESOS TEF|PAGO AUTOMATICO/i.test(x.descriptionRaw || x.description || '');
+function cuadratura(mes) {
+  const L = mes.movements || [], S = f => L.filter(f).reduce((s, x) => s + x.amount, 0), fal = mes.bank === 'falabella', cargoB = x => /cargos/i.test(x.bankCategory || '');
+  const ant = sortedMonths().find(m => (m.bank || '') === (mes.bank || '') && m.year * 12 + m.monthNum === mes.year * 12 + mes.monthNum - 1);
+  const r = { fal, ant, pagos: Math.abs(S(esPagoTC)), dev: S(x => !esPagoTC(x) && x.amount < 0), banco: S(x => !esPagoTC(x) && x.amount > 0 && cargoB(x)),
+    cuotas: S(x => !esPagoTC(x) && x.amount > 0 && !cargoB(x) && esCuotas(x)), compras: S(x => !esPagoTC(x) && x.amount > 0 && !cargoB(x) && !esCuotas(x)), total: mes.billAmount || 0 };
+  const mov = r.compras + r.cuotas + r.banco + r.dev;
+  r.saldo = fal ? 0 : ant ? ant.billAmount || 0 : null;
+  r.da = fal ? mov : r.saldo === null ? null : r.saldo - r.pagos + mov;
+  r.dif = r.da === null ? null : Math.round(r.total - r.da);
+  r.ok = r.dif !== null && Math.abs(r.dif) <= 5;
+  return r;
+}
+function abrirCuadrar(monthId) { if (monthId) setSelectedMonths([monthId]); irPagina({ t: 'cuadrar' }); }
+const chipCuadra = r => r.dif === null ? '<em class="cq-c">Sin comparar</em>' : r.ok ? '<em class="cq-c ok">✓ Cuadra</em>' : `<em class="cq-c no">${r.dif > 0 ? 'Faltan' : 'Sobran'} ${fmtCLP(Math.abs(r.dif))}</em>`;
+let _cqVer = 'todos', _cqQ = '';
+function paginaCuadrar() {
+  const M = selectedMonths();
+  if (M.length > 1) {
+    const R = M.slice().reverse().map(m => ({ m, r: cuadratura(m) })), ok = R.filter(z => z.r.ok).length, con = R.filter(z => z.r.dif !== null).length;
+    return `<div class="pg-h"><h2>Cuadrar con la cartola</h2><p>${ok === con ? `Los ${con} meses que pude comparar cuadran con el banco.` : `Cuadran ${ok} de ${con} meses.`} Toca uno para revisarlo.</p></div>
+      <div class="card r2-card">${R.map(({ m, r }) => { const v = (m.movements || []).filter(x => x.visto).length;
+        return `<button class="cq-m" onclick="setSelectedMonths(['${m.id}']);window.scrollTo(0,0)"><span>${escapeHtml(nombreMes(m))}<small>${fmtCLP(r.total)}${v ? ` · ${v} de ${m.movements.length} revisados` : ''}</small></span>${chipCuadra(r)}${FLECHA}</button>`; }).join('')}</div>`;
+  }
+  const m = M[0], r = cuadratura(m), L = m.movements || [], fila = (k, v, c) => `<div class="cq-f ${c || ''}"><span>${k}</span><i>${v}</i></div>`, mas = v => (v < 0 ? '−' : '+') + fmtCLP(Math.abs(v));
+  const igual = r.dif ? L.filter(x => Math.abs(x.amount) === Math.abs(r.dif) || (r.dif % 2 === 0 && Math.abs(x.amount) === Math.abs(r.dif / 2))) : [];
+  const cuenta = (r.fal ? '' : fila(r.ant ? `Cartola de ${escapeHtml(nombreMes(r.ant).toLowerCase())}` : 'Cartola anterior', r.saldo === null ? 'No la tengo' : fmtCLP(r.saldo)) + fila('Lo que pagaste', mas(-r.pagos))) +
+    fila('Compras', mas(r.compras)) + (r.cuotas ? fila('Cuotas del mes', mas(r.cuotas)) : '') + (r.banco ? fila('Cargos del banco', mas(r.banco)) : '') + (r.dev ? fila('Devoluciones', mas(r.dev)) : '') +
+    (r.da === null ? '' : fila('Da', fmtCLP(r.da), 'cq-t')) + (r.fal ? '' : fila('El banco cobra', fmtCLP(r.total), r.da === null ? 'cq-t' : 'cq-b'));
+  const aviso = r.dif === null ? '<p class="cq-n">Para comparar este mes necesito la cartola del mes anterior.</p>' : r.fal ? '<p class="cq-n">El Excel de Falabella no trae el total cobrado. Compáralo con tu estado de cuenta.</p>'
+    : r.ok ? '' : `<p class="cq-n">${r.dif > 0 ? 'Falta un cargo, o hay un pago o una devolución de más.' : 'Hay un cargo de más, o falta un pago o una devolución.'} ${igual.length ? 'Estos tienen que ver con la diferencia:' : 'Si borraste o cambiaste algo, vuelve a cargar el Excel de este mes. No se pierde lo que hiciste.'}</p>` +
+      igual.slice(0, 3).map(x => `<button class="dv-r dv-t" onclick="openMovDetail('${m.id}','${x.id}')"><span>${escapeHtml(x.description)}<small>${x.date ? fmtDia(x.date) : ''}</small></span><i>${fmtCLP(x.amount)}</i></button>`).join('');
+  const datos = [m.payDate ? `Pagar hasta el ${fmtDia(m.payDate)}` : '', m.billDate ? `Cerró el ${fmtDia(m.billDate)}` : ''].filter(Boolean).join(' · ');
+  return `<div class="pg-h"><h2>Cuadrar con la cartola</h2><p>${datos}</p></div>
+    <div class="pg-g"><div><div class="card r2-card"><div class="card-h"><div class="card-title">La cuenta del banco</div>${r.fal ? '' : chipCuadra(r)}</div>${cuenta}${aviso}</div></div>
+    <div><div class="card r2-card"><div class="card-h"><div class="card-title">Uno a uno</div><div class="card-sub" id="cqN"></div></div>
+      <p class="cg-p">En el mismo orden del Excel. Toca los que ya revisaste.</p>
+      <input type="search" id="cqQ" class="cq-q" placeholder="Busca un monto o un nombre" aria-label="Busca un monto o un nombre" value="${escapeHtml(_cqQ)}" oninput="_cqQ=this.value;pintarCuadrar()" autocomplete="off">
+      <div class="seg cq-s"><button id="cqTodos" onclick="_cqVer='todos';pintarCuadrar()">Todos</button><button id="cqPor" onclick="_cqVer='por';pintarCuadrar()">Por revisar</button></div>
+      <div id="cqL"></div></div></div></div>`;
+}
+function pintarCuadrar() {
+  const el = document.getElementById('cqL'), m = selectedMonths()[0]; if (!el || !m) return;
+  const T = m.movements || [], q = sinTilde(_cqQ).trim(), num = q.replace(/[$.\s]/g, ''), esNum = /^-?\d+$/.test(num);
+  const L = T.filter(x => (_cqVer === 'todos' || !x.visto) && (!q || (esNum && String(Math.abs(x.amount)).startsWith(num.replace('-', ''))) || sinTilde([x.descriptionRaw, x.description, x.comment].join(' ')).includes(q)));
+  const v = T.filter(x => x.visto).length;
+  document.getElementById('cqN').textContent = v === T.length ? '✓ Todo revisado' : `${v} de ${T.length} revisados`;
+  document.getElementById('cqTodos').classList.toggle('on', _cqVer === 'todos'); document.getElementById('cqPor').classList.toggle('on', _cqVer === 'por');
+  el.innerHTML = L.map(x => { const p = esPagoTC(x), a = p ? -Math.abs(x.amount) : x.amount, c = esCuotas(x);
+    return `<div class="cq-r"><button class="cq-v" aria-pressed="${!!x.visto}" onclick="marcarVisto('${x.id}')"><i class="cq-o"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></i>
+      <span>${escapeHtml(x.description)}<small>${[x.date ? fmtDate(x.date) : '', c ? `cuota ${c.n} de ${c.de}` : '', p ? 'pago' : '', x.comment || ''].filter(Boolean).map(escapeHtml).join(' · ')}</small></span><b class="${a < 0 ? 'neg' : ''}">${a < 0 ? '−' : ''}${fmtCLP(Math.abs(a))}</b></button>
+      <button class="cq-d" onclick="openMovDetail('${m.id}','${x.id}')" aria-label="Ver detalle de ${escapeHtml(x.description)}">${FLECHA}</button></div>`; }).join('') ||
+    `<div class="rg-vacio">${q ? 'No hay ninguno así en este mes.' : 'Revisaste todos.'}</div>`;
+  if (L.length && !q && T.some(x => !x.visto) && v) el.innerHTML += `<button class="r2-link cq-z" onclick="marcarTodos()">Marcar los ${T.length - v} que faltan</button>`;
+}
+function marcarVisto(id) {
+  const m = selectedMonths()[0], x = m && m.movements.find(q => q.id === id); if (!x) return;
+  if (x.visto) delete x.visto; else x.visto = true;
+  saveState(); pintarCuadrar();
+}
+function marcarTodos() {
+  const m = selectedMonths()[0], L = m.movements.filter(x => !x.visto); L.forEach(x => { x.visto = true; });
+  saveState(); pintarCuadrar();
+  const ids = new Set(L.map(x => x.id));
+  toast(`✓ ${L.length} revisados`, () => { (state.months[m.id] || m).movements.forEach(x => { if (ids.has(x.id)) delete x.visto; }); saveState(); renderAll(); });
 }
 
 /* ============================================================
@@ -2145,6 +2413,7 @@ let personChartInst, trendChartInst, trendCatChartInst, trendPersonChartInst;
 let drilldownGroup = null;  // si está activo, filtra la tabla y charts
 
 function renderAll() {
+  _dv = null;
   // No renderizar si aún no hay usuario autenticado
   if (!_currentUser) return;
   const monthIds = Object.keys(state.months);
@@ -2253,7 +2522,7 @@ function renderGlobalSearch(search) {
   }
   gr.style.display = 'block';
 
-  const total = results.reduce((s, r) => s + (isReversa(r.mov) ? reversaAmount(r.mov) : r.mov.amount), 0);
+  const total = results.reduce((s, r) => s + r.mov.amount, 0);
 
   // Ordenar por fecha desc
   results.sort((a,b) => (b.mov.date||'').localeCompare(a.mov.date||''));
@@ -2274,7 +2543,7 @@ function renderGlobalSearch(search) {
               const sub = p ? p.sub : 'Sin categorizar';
               const grpColor = grp ? groupColor(grp) : 'var(--yellow)';
               const grpEmoji = grp ? GROUPS[grp].emoji : '';
-              const displayAmt = isReversa(mov) ? reversaAmount(mov) : mov.amount;
+              const displayAmt = mov.amount;
               return `<tr>
                 <td class="date" style="font-family:var(--mono); font-size:11px; color:var(--text-3)">${month.label}</td>
                 <td class="date">${mov.date ? fmtDate(mov.date) : '—'}</td>
@@ -2850,12 +3119,6 @@ function renderMovsTotalsBar(month) {
     Object.entries(repartoDe(m)).forEach(([p, v]) => { if (byPerson[p] !== undefined) byPerson[p] += v; });
   });
 
-  const billAmount = month.billAmount || 0;
-  const sumPersons = Object.values(byPerson).reduce((s, v) => s + v, 0);
-  const diff = sumPersons - billAmount;
-  const absDiff = Math.abs(diff);
-  const cuadra = billAmount > 0 && absDiff < 500;
-
   // --- Chips de persona (clickeables como filtro) ---
   const personChips = state.persons
     .filter(p => byPerson[p] > 0)
@@ -2867,157 +3130,15 @@ function renderMovsTotalsBar(month) {
       </div>`;
     }).join('');
 
-  // --- Indicador de cuadratura ---
-  let diffHtml = '';
-  let analysisHtml = '';
-
-  if (billAmount > 0) {
-    const pct = (absDiff / billAmount * 100).toFixed(1);
-    if (cuadra) {
-      diffHtml = `<span class="diff-ok">✓ Cuadra</span>`;
-    } else {
-      const sign = diff > 0 ? '+' : '-';
-      const cls = diff > 0 ? 'diff-warn' : 'diff-err';
-      diffHtml = `
-        <span class="${cls}">${sign}${fmtCLP(absDiff)} (${pct}%)</span>
-        <button class="ghost" style="padding:4px 10px; font-size:11px; margin-left:6px" onclick="toggleGapAnalysis()" id="gapAnalysisBtn">
-          🔍 Analizar
-        </button>`;
-    }
-  }
-
   bar.innerHTML = `
     <span class="tot-label">Suma por persona</span>
     ${personChips}
     <div class="tot-bill">
       <span class="tot-label">Facturado</span>
-      <span class="bill-val">${fmtCLP(billAmount)}</span>
-      ${diffHtml}
+      <span class="bill-val">${fmtCLP(month.billAmount || 0)}</span>
+      <button class="cq-ir" onclick="abrirCuadrar('${month.id}')">${chipCuadra(cuadratura(month))}${FLECHA}</button>
     </div>
   `;
-
-  // Renderizar panel de análisis si está abierto
-  if (!cuadra && window._gapAnalysisOpen) {
-    renderGapAnalysis(month, byPerson, sumPersons, billAmount, diff);
-  } else {
-    const existing = document.getElementById('gapAnalysisPanel');
-    if (existing) existing.remove();
-  }
-}
-
-let _gapAnalysisOpen = false;
-window._gapAnalysisOpen = false;
-
-function toggleGapAnalysis() {
-  window._gapAnalysisOpen = !window._gapAnalysisOpen;
-  const month = getCurrentMonth();
-  if (month) renderMovsTotalsBar(month);
-}
-
-function renderGapAnalysis(month, byPerson, sumPersons, billAmount, diff) {
-  // Eliminar panel previo
-  const existing = document.getElementById('gapAnalysisPanel');
-  if (existing) existing.remove();
-
-  const absDiff = Math.abs(diff);
-  const sign = diff > 0 ? '+' : '-';
-
-  // Causas posibles
-  const causes = [];
-
-  // 1. Movimientos sin persona asignada a ninguna (debería ser 0, pero por si acaso)
-  const sinPersona = month.movements.filter(m => !m.excluded && !isAdjustment(m.category) && !m.person && !m.personSplit);
-  if (sinPersona.length > 0) {
-    const tot = sinPersona.reduce((s, m) => s + m.amount, 0);
-    causes.push({ icon: '👤', label: 'Sin persona asignada', detail: `${sinPersona.length} movimiento(s)`, amount: tot, severity: 'err' });
-  }
-
-  // 2. Excluidos manualmente
-  const excluidos = month.movements.filter(m => m.excluded && !isAdjustment(m.category));
-  if (excluidos.length > 0) {
-    const tot = excluidos.reduce((s, m) => s + m.amount, 0);
-    causes.push({ icon: '☑️', label: 'Excluidos manualmente', detail: `${excluidos.length} movimiento(s) marcados como excluidos`, amount: tot, severity: 'warn' });
-  }
-
-  // 3. Ajustes / abonos TC que el banco sí incluye en facturado
-  const abonos = month.movements.filter(m => m.category === 'AJUSTES > Abono TC');
-  if (abonos.length > 0) {
-    const tot = abonos.reduce((s, m) => s + m.amount, 0);
-    causes.push({ icon: '↩️', label: 'Abonos TC en el periodo', detail: 'El banco los resta del facturado pero tú los incluyes como movimiento', amount: tot, severity: 'info' });
-  }
-
-  // 4. Reversas
-  const reversas = month.movements.filter(m => m.category === 'AJUSTES > Reversa');
-  if (reversas.length > 0) {
-    const tot = reversas.reduce((s, m) => s + m.amount, 0);
-    causes.push({ icon: '↩️', label: 'Reversas / anulaciones', detail: 'Devoluciones que reducen el total real', amount: tot, severity: 'info' });
-  }
-
-  // 5. Sin categorizar (pueden tener monto significativo)
-  const sinCat = month.movements.filter(m => !m.excluded && !m.category);
-  if (sinCat.length > 0) {
-    const tot = sinCat.reduce((s, m) => s + m.amount, 0);
-    causes.push({ icon: '❓', label: 'Sin categorizar', detail: `${sinCat.length} movimiento(s) pendientes — están incluidos en la suma de personas pero pueden distorsionar`, amount: tot, severity: tot > absDiff * 0.5 ? 'warn' : 'info' });
-  }
-
-  // 6. Splits que no suman 100%
-  const splitsMalos = month.movements.filter(m => {
-    if (!m.personSplit || m.excluded) return false;
-    const sum = Object.values(m.personSplit).reduce((s, v) => s + v, 0);
-    return Math.abs(sum - 100) > 1;
-  });
-  if (splitsMalos.length > 0) {
-    const tot = splitsMalos.reduce((s, m) => s + m.amount, 0);
-    causes.push({ icon: '⚠️', label: 'Splits con porcentaje incorrecto', detail: `${splitsMalos.length} movimiento(s) cuyo reparto no suma 100%`, amount: tot, severity: 'err' });
-  }
-
-  // Si no hay causas detectadas
-  if (causes.length === 0) {
-    causes.push({ icon: '🔎', label: 'Causa no identificada automáticamente', detail: `Diferencia de ${fmtCLP(absDiff)} entre suma de personas (${fmtCLP(sumPersons)}) y monto facturado (${fmtCLP(billAmount)}). Puede ser un redondeo del banco o un movimiento no importado.`, amount: null, severity: 'info' });
-  }
-
-  const severityColor = { err: 'var(--red)', warn: 'var(--yellow)', info: 'var(--text-2)' };
-  const severityBg = { err: 'rgba(232,119,102,0.07)', warn: 'rgba(232,200,120,0.07)', info: 'transparent' };
-
-  const panel = document.createElement('div');
-  panel.id = 'gapAnalysisPanel';
-  panel.style.cssText = `
-    margin-top: 10px;
-    background: var(--bg-2);
-    border: 1px solid var(--line-2);
-    border-radius: 10px;
-    overflow: hidden;
-    animation: fadeIn 0.2s ease;
-  `;
-  panel.innerHTML = `
-    <div style="padding:14px 18px; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px">
-      <div>
-        <span style="font-family:var(--serif); font-size:16px; font-weight:500">Análisis de diferencia</span>
-        <span style="font-family:var(--mono); font-size:11px; color:var(--text-3); margin-left:10px">
-          Suma personas ${fmtCLP(Math.round(sumPersons))} · Facturado ${fmtCLP(billAmount)} · Diferencia <strong style="color:${diff > 0 ? 'var(--yellow)' : 'var(--red)'}">${sign}${fmtCLP(absDiff)}</strong>
-        </span>
-      </div>
-      <button class="ghost icon-btn" onclick="toggleGapAnalysis()">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <div style="padding:12px 18px; display:flex; flex-direction:column; gap:8px">
-      ${causes.map(c => `
-        <div style="display:flex; align-items:flex-start; gap:14px; padding:12px 14px; border-radius:8px; background:${severityBg[c.severity]}; border:1px solid var(--line)">
-          <span style="font-size:18px; flex-shrink:0; margin-top:1px">${c.icon}</span>
-          <div style="flex:1; min-width:0">
-            <div style="font-weight:600; font-size:13px; color:${severityColor[c.severity]}">${c.label}</div>
-            <div style="font-size:12px; color:var(--text-2); margin-top:2px">${c.detail}</div>
-          </div>
-          ${c.amount !== null ? `<div style="font-family:var(--mono); font-size:13px; font-weight:600; white-space:nowrap; color:${severityColor[c.severity]}">${fmtCLP(Math.round(c.amount))}</div>` : ''}
-        </div>
-      `).join('')}
-    </div>
-  `;
-
-  // Insertar después de la barra de totales
-  const bar = document.getElementById('movsTotalsRow');
-  bar.parentNode.insertBefore(panel, bar.nextSibling);
 }
 
 function filterByPerson(person) {
@@ -3038,7 +3159,7 @@ function celdaTipo(m, month, idx, memo) {
   if (!cat) return `<span class="cat-pill uncategorized" ${abrir}><span class="sub-name">Sin categorizar</span></span>`;
   const p = parseCategory(cat), col = groupColor(p.group);
   return `<span class="tipo"><span class="cat-pill${pregunta ? ' duda' : ''}" ${abrir} ${pregunta ? `title="${escapeHtml(sug ? sug.por : 'La app lo adivinó')}. Toca para elegir otro"` : ''} style="border-color:color-mix(in srgb, ${col} 45%, transparent)">
-      <span class="group-emoji-bg" style="background:${col}">${GROUPS[p.group].emoji}</span><span class="sub-name">${pregunta ? '¿' : ''}${escapeHtml(p.sub)}${pregunta ? '?' : ''}</span></span>${
+      <span class="group-emoji-bg" style="background:${col}">${GROUPS[p.group].emoji}</span><span class="sub-name">${pregunta ? '¿' : ''}${escapeHtml(cat === 'AJUSTES > Reversa' ? (m.amount < 0 ? 'Devolución' : 'Prueba') : p.sub)}${pregunta ? '?' : ''}</span></span>${
     pregunta ? `<button class="si" onclick="confirmarTipo('${month.id}','${m.id}')" title="Confirmar ${escapeHtml(p.sub)}">Sí</button>` : ''}${raro ? `<button class="si no" onclick="dejarTipo('${month.id}','${m.id}')" title="Dejar ${escapeHtml(catCorta(m.category))}">No</button>` : ''}</span>${
     raro ? `<small class="ahora">Ahora: ${escapeHtml(catCorta(m.category))}. ${escapeHtml(raro.por)}.</small>` : ''}`;
 }
@@ -3102,7 +3223,7 @@ function renderMovsTable(movs, month) {
   const tbody = document.getElementById('movsBody');
   tbody.innerHTML = sorted.map(m => {
     const isUncat = !m.category;
-    const displayAmt = isReversa(m) ? reversaAmount(m) : m.amount;
+    const displayAmt = m.amount;
     const isNeg = displayAmt < 0;
     const isExcl = !!m.excluded;
     const p = m.category ? parseCategory(m.category) : null;
@@ -3162,7 +3283,7 @@ function renderMovsTable(movs, month) {
   if (cardsWrap) {
     cardsWrap.innerHTML = sorted.map(m => {
       const isUncat = !m.category;
-      const displayAmt = isReversa(m) ? reversaAmount(m) : m.amount;
+      const displayAmt = m.amount;
       const isNeg = displayAmt < 0;
       const isExcl = !!m.excluded;
       const p = m.category ? parseCategory(m.category) : null;
@@ -5068,7 +5189,7 @@ function parecidoA(mov) {
   return { com: L[0].k, n: L[0].n, cat };
 }
 
-const catCorta = c => !c ? 'Sin categoría' : (parseCategory(c) ? parseCategory(c).sub : c);
+const catCorta = c => !c ? 'Sin categoría' : c === 'AJUSTES > Reversa' ? 'Prueba o devolución' : (parseCategory(c) ? parseCategory(c).sub : c);
 const catGrupo = c => { const p = parseCategory(c); return p && GROUPS[p.group] ? GROUPS[p.group].label : ''; };
 
 // La fecha se puede corregir. Se guarda la original del banco para poder volver.
@@ -5104,7 +5225,7 @@ function openMovDetail(monthId, movId) {
   let h = `<div class="md-h"><div><div class="md-c">${escapeHtml(mov.description || '')}</div>
       <div class="md-m"><span id="movFechaTxt">${mov.date ? fmtDate(mov.date) : '—'}</span> · ${escapeHtml(month.label || monthId)}${
         mov.person && mov.person !== (state.persons || [])[0] ? ' · asignado a ' + escapeHtml(mov.person) : ''}</div></div>
-      <div class="md-a">${fmtCLP(isReversa(mov) ? reversaAmount(mov) : mov.amount)}</div></div>`;
+      <div class="md-a">${fmtCLP(mov.amount)}</div></div>`;
 
   // Cuotas: cuánto llevas y cuánto falta, y en qué meses aparece
   const cm = String(mov.cuotas || '').match(/^(\d+)\/(\d+)$/);
@@ -5171,6 +5292,10 @@ function openMovDetail(monthId, movId) {
     <div class="md-fnota" id="movFechaNota">${notaFechaMov(mov, month)}</div>`;
   Object.entries(mov.cobro || {}).forEach(([p, c]) => { if (parteDe(mov)[p] !== undefined)
     h += `<div class="md-row"><span>${escapeHtml(p)}</span><em>Te pagó ${fmtCLP(c.pago)}${c.cond ? ` · perdonaste ${fmtCLP(c.cond)}` : ''}</em></div>`; });
+  const DV = devoluciones(), dde = DV.de[mov.id], dvu = DV.vuelto[mov.id];
+  if (isReversa(mov) || dvu) h += `<div class="md-row"><span>${mov.amount < 0 ? 'Devolución de' : 'Devolución'}</span><button class="ghost" onclick="closeMovDetail();irPagina({t:'devoluciones'})">${
+    mov.amount < 0 ? (dde === 'gasto' ? 'Descontada de tu gasto' : dde ? `Compra del ${fmtDia(dde.x.date)}` : 'Falta decir de cuál')
+      : mov.devOk ? 'Ya volvió' : dvu ? `Volvieron ${fmtCLP(dvu)}` : esPrueba(mov) ? 'Esperando' : '¿Prueba o tuya?'} ›</button></div>`;
   if (mov.comment) h += `<div class="md-row"><span>Comentario</span><em>${escapeHtml(mov.comment)}</em></div>`;
   if (mov.regId && REG.some(r => r.id === mov.regId)) h += `<div class="md-row"><span>Viene de tu Registro</span>
     <button class="ghost" onclick="closeMovDetail();abrirRegDet('${mov.regId}')">Ver o deshacer ›</button></div>`;
@@ -5441,11 +5566,13 @@ const cuotasDe = m => { const x = esCuotas(m) && comprasSeguidas().find(q => q.c
 let _clas = null;
 function abrirClasificar(monthId, movId, recien) {
   const month = state.months[monthId], m = month && month.movements.find(x => x.id === movId); if (!m) return;
-  const idx = indiceCats(), e = REG.find(r => r.id === m.regId), L = cuotasDe(m), seguro = m.category && !esDudoso(m, idx);
+  const idx = indiceCats(), e = REG.find(r => r.id === m.regId), L = cuotasDe(m), era = isReversa(m), seguro = m.category && !era && !esDudoso(m, idx);
   // Sugerencia: algo que anotaste antes con el mismo nombre, o el historial del comercio
   const nom = e && e.concepto !== 'Sin concepto' ? sinTilde(e.concepto) : '';
   const igual = nom && todosLosMovs().map(z => z.x).filter(x => x !== m && x.category && !isAdjustment(x.category) && sinTilde(x.comment || '').includes(nom) && !(L && L.some(z => z.m === x))).pop();
-  const s = seguro ? null : igual ? { cat: igual.category, por: 'Antes anotaste algo con ese nombre' } : m.category ? { cat: m.category, por: 'La app lo adivinó' } : sugerenciaDe(m, idx);
+  const usos = {}; if (era) todosLosMovs().forEach(({ x }) => { if (x.category && !isReversa(x) && !isAdjustment(x.category) && raizCom(x) === raizCom(m)) usos[x.category] = (usos[x.category] || 0) + 1; });
+  const mismo = Object.entries(usos).sort((p, q) => q[1] - p[1])[0];
+  const s = seguro ? null : era ? (mismo ? { cat: mismo[0], por: `Lo que más compras ahí, ${mismo[1]} ${mismo[1] === 1 ? 'vez' : 'veces'}` } : null) : igual ? { cat: igual.category, por: 'Antes anotaste algo con ese nombre' } : m.category ? { cat: m.category, por: 'La app lo adivinó' } : sugerenciaDe(m, idx);
   _clas = { monthId, movId };
   document.getElementById('clasListo').style.display = recien ? '' : 'none';
   const chip = (c, cls) => { const p = parseCategory(c); return `<button class="cl-c ${cls || ''}" data-c="${escapeHtml(c)}" onclick="clasificarComo(this.dataset.c)">${escapeHtml(p.sub)}</button>`; };
@@ -5668,6 +5795,7 @@ function renderRegistro() {
    ============================================================
    La portada es corta; tocar algo abre su página. _pag dice cuál:
      { t:'eje', k:'disc'|'nec'|'comp'|'sd' } · { t:'tipo', k:categoría } · { t:'cobrar' }
+     { t:'repartos' } · { t:'devoluciones' } · { t:'cuadrar' } · { t:'cuotas' }
    Cada página entra al historial del navegador, así "atrás" (o deslizar en el
    iPhone) vuelve a la portada en vez de salir del sitio.
    Los análisis se calculan con tus datos: si no hay con qué comparar, no se dicen.
@@ -5677,7 +5805,7 @@ if (history.state && history.state.pag) history.replaceState(null, '');
 
 function irPagina(p) {
   if (!_pag) _homeY = window.scrollY;
-  _pag = p; _repUlt = null; _pagTodos = false; _pagOrden = 'monto';
+  _pag = p; _repUlt = null; _cqQ = ''; _cqVer = 'todos'; _devMas = null; _pagTodos = false; _pagOrden = 'monto';
   history.pushState({ pag: p }, '');
   mostrarResumen(); window.scrollTo(0, 0);
 }
@@ -5712,7 +5840,7 @@ function datosDe(D, filtro) {
   const L = []; D.sel.forEach(m => de(m).forEach(x => L.push({ ...x, _mes: m })));
   const tot = sumaM(L), serie = D.all.map(m => ({ m, v: sumaM(de(m)), on: ids.has(m.id) }));
   const oL = otros.flatMap(de);
-  return { D, n, L, tot, pm: tot / n, serie, otros, prom: otros.length ? sumaM(oL) / otros.length : null, vecesProm: otros.length ? oL.length / otros.length : null, de };
+  return { D, n, L, tot, pm: tot / n, serie, otros, prom: otros.length ? sumaM(oL) / otros.length : null, vecesProm: otros.length ? oL.filter(x => x.amount > 0).length / otros.length : null, de };
 }
 function tiposDe(X) {
   const a = {}, h = {};
@@ -5758,7 +5886,7 @@ function analisisDe(X, tipos) {
     else if (con.length > 3 && tot > 0 && tot <= Math.min(...con)) out.push('Es tu mes más bajo en esto.');
   }
   if (!tipos && X.vecesProm) {
-    const v = L.length / n;
+    const v = L.filter(x => x.amount > 0).length / n;
     if (Math.abs(v - X.vecesProm) >= Math.max(1, X.vecesProm * .25))
       out.push(`${v > X.vecesProm ? 'Compraste más seguido' : 'Compraste menos veces'}: ${v.toFixed(n > 1 ? 1 : 0).replace('.', ',')}${n > 1 ? ' al mes' : ''}, y lo normal son ${X.vecesProm.toFixed(1).replace('.', ',')}.`);
   }
@@ -5771,9 +5899,9 @@ function analisisDe(X, tipos) {
     const t3 = L.slice().sort((x, y) => y.amount - x.amount).slice(0, 3), p = sumaM(t3) / tot;
     if (p >= .5) out.push(`Tres compras son el ${(p * 100).toFixed(0)}%: ${lista(t3.map(m => escapeHtml(cleanMerchant(m.description))))}.`);
   }
-  const chicas = L.filter(m => m.amount < 10000);
+  const chicas = L.filter(m => m.amount > 0 && m.amount < 10000);
   if (chicas.length >= 5) out.push(`${chicas.length} compras de menos de $10.000 suman <b>${fmtCLP(sumaM(chicas))}</b>.`);
-  const conF = L.filter(m => m.date && !esCuotas(m));
+  const conF = L.filter(m => m.amount > 0 && m.date && !esCuotas(m));
   if (conF.length >= 6) {
     const p = sumaM(conF.filter(m => [5, 6, 0].includes(parseISO(m.date).getDay()))) / sumaM(conF);
     if (p >= .6) out.push(`El ${(p * 100).toFixed(0)}% se fue entre viernes y domingo.`);
@@ -5835,7 +5963,7 @@ function filasMovs(L) {
       ${o.length > 3 ? `<div class="seg"><button class="${_pagOrden === 'monto' ? 'on' : ''}" onclick="_pagOrden='monto';renderResumen()">Más caros</button><button class="${_pagOrden !== 'monto' ? 'on' : ''}" onclick="_pagOrden='fecha';renderResumen()">Recientes</button></div>` : ''}</div>` +
     ver.map(m => { const c = esCuotas(m);
       return `<button class="pm" onclick="openMovDetail('${m._mes.id}','${m.id}')"><span class="pm-d">${m.date ? fmtDate(m.date) : '—'}</span>
-        <span class="pm-n">${escapeHtml(cleanMerchant(m.description))}<small>${[varios ? shortMonthLabel(m._mes) : '', c ? `cuota ${c.n} de ${c.de}` : '', _pag.t === 'eje' && m.category ? catCorta(m.category) : '', m.comment || ''].filter(Boolean).map(escapeHtml).join(' · ')}</small></span>
+        <span class="pm-n">${escapeHtml(cleanMerchant(m.description))}<small>${[m.dev ? 'devolución' : '', varios ? shortMonthLabel(m._mes) : '', c ? `cuota ${c.n} de ${c.de}` : '', _pag.t === 'eje' && m.category ? catCorta(m.category) : '', m.comment || ''].filter(Boolean).map(escapeHtml).join(' · ')}</small></span>
         <span class="pm-v">${fmtCLP(m.amount)}</span></button>`; }).join('') +
     (o.length > 10 ? `<button class="r2-link tc-mas" onclick="_pagTodos=!_pagTodos;renderResumen()">${_pagTodos ? 'Ver menos' : `Ver los ${o.length - 10} que faltan`}</button>` : '');
 }
@@ -5858,6 +5986,9 @@ function renderPagina(D) {
   const el = document.getElementById('r2Pag');
   if (_pag.t === 'cobrar') { el.innerHTML = paginaCobrar(); return; }
   if (_pag.t === 'repartos') { el.innerHTML = paginaRepartos(); return; }
+  if (_pag.t === 'devoluciones') { el.innerHTML = paginaDevoluciones(); return; }
+  if (_pag.t === 'cuotas') { el.innerHTML = paginaCuotas(); return; }
+  if (_pag.t === 'cuadrar') { el.innerHTML = paginaCuadrar(); pintarCuadrar(); return; }
   if (_pag.t === 'eje' && _pag.k === 'sd') { el.innerHTML = paginaPendientes(D); return; }
   const esEje = _pag.t === 'eje', filtro = esEje ? x => axisOf(x.category) === _pag.k : x => x.category === _pag.k;
   const X = datosDe(D, filtro), T = esEje ? tiposDe(X) : null, info = esEje ? null : tipoInfo(_pag.k), eje = esEje ? _pag.k : info.eje;

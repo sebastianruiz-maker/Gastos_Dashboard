@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500;700&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202612277">
+  <link rel="stylesheet" href="styles.css?v=202701012">
 </head>
 <body data-theme="dark">
 
@@ -173,7 +173,7 @@
           <div class="r2-d" id="r2HeroD"></div>
           <div id="r2Ejes"></div>
           <div class="r2-ajeno" id="r2Ajeno"></div>
-          <details class="cart" id="r2Cartola"><summary><span id="r2CartolaT"></span><svg class="fl" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary><div class="r2-strip" id="r2Strip"></div></details>
+          <button class="cart" id="r2Cartola" onclick="abrirCuadrar()"></button>
         </div>
         <div class="hm-l">
           <div class="card r2-card" id="r2CobrarCard" style="display:none">
@@ -381,7 +381,7 @@
   </div>
 
 
-<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 27-12 g</div>
+<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 01-01 b</div>
 </div>
 
 <!-- BOTTOM NAV — solo mobile -->
@@ -814,9 +814,9 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="app.js?v=202612277"></script>
+<script src="app.js?v=202701012"></script>
 
 <!-- Firebase — al final para que el listener ya esté registrado -->
-<script type="module" src="firebase-init.js?v=202612277"></script>
+<script type="module" src="firebase-init.js?v=202701012"></script>
 </body>
 </html>
