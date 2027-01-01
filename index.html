@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500;700&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202701012">
+  <link rel="stylesheet" href="styles.css?v=202701014">
 </head>
 <body data-theme="dark">
 
@@ -86,6 +86,8 @@
 </div>
 
 <div class="app" id="mainApp" style="display:none">
+  <button class="fab" onclick="nuevoRegistro()" aria-label="Registrar una compra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+
 
   <!-- HEADER -->
   <header class="brand">
@@ -94,6 +96,10 @@
       <div class="brand-sub">Dashboard de facturación · Tarjeta de Crédito</div>
     </div>
     <div class="brand-actions" style="position:relative">
+      <button class="primary" onclick="nuevoRegistro()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="btn-label">Registrar compra</span>
+      </button>
       <button class="ghost" onclick="document.getElementById('fileInput').click()">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12l7-7 7 7"/></svg>
         <span class="btn-label">Cargar Excel</span>
@@ -131,7 +137,7 @@
         </div>
       </div>
     </div>
-    <input type="file" id="fileInput" accept=".xls,.xlsx" multiple onchange="handleFileLoad(event)">
+    <input type="file" id="fileInput" accept=".xls,.xlsx,.pdf" multiple onchange="handleFileLoad(event)">
     <input type="file" id="importInput" accept=".json" onchange="importData(event)">
   </header>
 
@@ -215,7 +221,7 @@
         <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
         <span>Registrar una compra</span>
       </button>
-      <div class="rg-note">Foto, monto y concepto. La fecha se pone sola.</div>
+      <div class="rg-note">Solo el monto es obligatorio. La fecha se pone sola.</div>
       <div class="rg-cuad" id="regCuadre"></div>
       <div class="rg-note" id="regUlt"></div>
       </div><div class="rg-main">
@@ -381,7 +387,7 @@
   </div>
 
 
-<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 01-01 b</div>
+<div class="footer-note">tus datos viven en tu cuenta de Firebase · solo tú puedes leerlos · versión 01-01 d</div>
 </div>
 
 <!-- BOTTOM NAV — solo mobile -->
@@ -445,9 +451,10 @@
     <div class="rg-amt"><span>$</span><input id="regMonto" inputmode="numeric" placeholder="0" oninput="regFmtMonto(this)" autocomplete="off"></div>
     <div class="rg-calces" id="regCalce"></div>
     <label class="rg-lbl" for="regConcepto">Concepto</label>
-    <input id="regConcepto" class="rg-fld" placeholder="Escribe o elige de abajo" oninput="regSugerir()" autocomplete="off">
+    <input id="regConcepto" class="rg-fld" placeholder="Escribe o elige de abajo" oninput="regSugerir();rxPintar()" autocomplete="off">
     <div class="rg-sug" id="regSugL"></div>
     <div class="rg-chips" id="regSugC"></div>
+    <div id="rxNuevo" class="rx"></div>
     <label class="rg-lbl rg-lblf" for="regFechaIn">Fecha <span id="regFechaTxt"></span></label>
     <input type="date" id="regFechaIn" class="rg-fld" onchange="regFechaElegida(this.value)">
     <div class="modal-actions">
@@ -814,9 +821,9 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="app.js?v=202701012"></script>
+<script src="app.js?v=202701014"></script>
 
 <!-- Firebase — al final para que el listener ya esté registrado -->
-<script type="module" src="firebase-init.js?v=202701012"></script>
+<script type="module" src="firebase-init.js?v=202701014"></script>
 </body>
 </html>
